@@ -1,0 +1,44 @@
+# Dependabot version updates. Security updates are configured in repository settings.
+# Grouped weekly PRs keep the lockfiles from drifting between manual dependency passes.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /server
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      server-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Major upgrades need code changes; they are tracked as separate backlog items.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: npm
+    directory: /client
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      client-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: docker
+    directories: [/server, /client]
+    schedule:
+      interval: monthly
+    ignore:
+      # Stay on the Node LTS line; move majors deliberately.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

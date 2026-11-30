@@ -84,11 +84,17 @@ docker-compose up
 This will start:
 - MongoDB database at port 27017
 - Backend API server at http://localhost:4000
-- Frontend client at http://localhost:3000
+- Frontend client at http://localhost:3001 (compose maps host 3001 → container 3000)
 
 3. **Access the application**
 
-Open your browser and navigate to http://localhost:3000
+Open your browser and navigate to http://localhost:3001
+
+> **Upgrading an existing checkout?** `docker-compose.yml` keeps `node_modules` in an anonymous volume. A plain `docker compose up --build` reuses that volume, so the containers keep the *old* dependencies and the server fails with errors such as `Cannot find module '@as-integrations/express4'`. After pulling dependency changes, recreate the volumes:
+>
+> ```bash
+> docker compose up --build --renew-anon-volumes   # or: -V
+> ```
 
 ### Local Development (Without Docker)
 

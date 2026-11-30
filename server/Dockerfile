@@ -5,9 +5,8 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Clean install dependencies
-RUN rm -rf node_modules && \
-    npm install
+# Clean, lockfile-exact install (includes devDependencies for the build)
+RUN npm ci --no-audit --no-fund
 
 # Copy the rest of the application code
 COPY . .
