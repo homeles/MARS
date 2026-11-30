@@ -10,10 +10,21 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Read-only token: CI only checks out code and runs tests.
+permissions:
+  contents: read
+
 jobs:
   server:
-    name: Server (typecheck + tests)
+    name: Server (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22 = floor declared in server/package.json engines; 24 = Docker image.
+        node: ['22', '24']
 
     services:
       mongo:
@@ -31,19 +42,26 @@ jobs:
         working-directory: server
 
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '20'
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: server/package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
+      # Typechecks src and the tests (tsconfig.test.json); `npm run build`
+      # below proves the production tsconfig still compiles without them.
       - name: Typecheck
-        run: npx tsc --noEmit
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
 
       - name: Test
         run: npm test
@@ -51,20 +69,26 @@ jobs:
           NODE_ENV: test
           MONGODB_TEST_URI: mongodb://localhost:27017
 
+      - name: Audit (production + dev dependencies)
+        run: npm audit --include=dev --audit-level=high
+
   client:
     name: Client (build)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     defaults:
       run:
         working-directory: client
 
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '20'
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
           cache: npm
           cache-dependency-path: client/package-lock.json
 
@@ -73,3 +97,6 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Audit (production + dev dependencies)
+        run: npm audit --include=dev --audit-level=high

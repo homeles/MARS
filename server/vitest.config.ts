@@ -10,9 +10,11 @@ export default defineConfig({
     hookTimeout: 60_000,
     // Mongoose registers models on a module-level singleton, so importing the
     // models in a second test file within the same process throws
-    // OverwriteModelError. Give every test file its own process.
+    // OverwriteModelError. Give every test file its own isolated worker
+    // process. (Vitest 4 moved the former `poolOptions.forks.*` keys to the
+    // top level.)
     pool: 'forks',
-    poolOptions: { forks: { isolate: true, singleFork: false } },
+    isolate: true,
     fileParallelism: true,
   },
 });

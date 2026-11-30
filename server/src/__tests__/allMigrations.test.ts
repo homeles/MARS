@@ -93,7 +93,9 @@ describe('allMigrations — search', () => {
     await makeMigrations([{ repositoryName: 'axb' }]);
 
     expect((await allMigrations({ search: 'a.b' })).totalCount).toBe(1);
-    await expect(allMigrations({ search: '(' })).rejects.toThrow();
+    await expect(allMigrations({ search: '(' })).rejects.toThrow(
+      /Regular expression is invalid/,
+    );
   });
 });
 
@@ -153,19 +155,19 @@ describe('allMigrations — pagination', () => {
     expect(result.nodes).toHaveLength(1);
   });
 
-  it('throws when the collection is empty and pageSize is -1', async () => {
-    // CHARACTERIZATION OF A BUG: with no documents, `limit` becomes 0, and
-    // Mongoose rejects `.limit(0)`... but totalPages also divides by 0.
-    // Pinning whatever happens today so a V2 fix is visible.
-    const result = await allMigrations({ pageSize: -1 }).catch((e: Error) => e);
+  it('yields NaN page counts when the collection is empty and pageSize is -1', async () => {
+    // CHARACTERIZATION OF A BUG: with no documents, `limit` becomes 0 and the
+    // resolver computes totalPages = ceil(0/0) and currentPage = floor(0/0)+1,
+    // both NaN. Mongo treats `.limit(0)` as "no limit", so no error is thrown.
+    // Through the GraphQL layer this is worse than a bad number: PageInfo's
+    // `totalPages: Int!` cannot serialize NaN, so the whole `allMigrations`
+    // field errors ("Int cannot represent non-integer value: NaN") — which is
+    // exactly what the Reports page requests on a fresh, empty install.
+    const result = await allMigrations({ pageSize: -1 });
 
-    if (result instanceof Error) {
-      expect(result).toBeInstanceOf(Error);
-    } else {
-      expect(result.nodes).toHaveLength(0);
-      // 0/0 === NaN in JS.
-      expect(Number.isNaN(result.pageInfo.totalPages)).toBe(true);
-    }
+    expect(result.nodes).toHaveLength(0);
+    expect(Number.isNaN(result.pageInfo.totalPages)).toBe(true);
+    expect(Number.isNaN(result.pageInfo.currentPage)).toBe(true);
   });
 });
 

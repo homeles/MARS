@@ -140,11 +140,11 @@ describe('CSV export — escaping', () => {
     expect(parseRows((await getCsv()).text)[1]).toContain('"timed out, then gave up"');
   });
 
-  it('CHARACTERIZATION: a newline in a field breaks row alignment', async () => {
-    // Rows are joined with '\n' and embedded newlines are not escaped, so a
-    // multi-line failureReason splits one record across several CSV lines.
-    // RFC 4180 allows newlines inside quoted fields, but many naive parsers
-    // (and this test's own split) then mis-read the file. Pinned as-is.
+  it('CHARACTERIZATION: a multi-line field spans physical lines inside its quotes', async () => {
+    // Rows are joined with '\n' and embedded newlines are kept as-is inside
+    // the quoted field. That is valid RFC 4180, and Excel or a real CSV parser
+    // reads one record, but line-based tooling (grep, wc -l, split('\n'))
+    // sees two. Pinned as-is.
     await makeMigrations([
       {
         repositoryName: 'multiline',
@@ -153,10 +153,30 @@ describe('CSV export — escaping', () => {
       },
     ]);
 
-    const rows = parseRows((await getCsv()).text);
+    const text = (await getCsv()).text;
+    const rows = parseRows(text);
 
     // Header + 2 physical lines for a single logical record.
     expect(rows).toHaveLength(3);
     expect(rows[2]).toContain('line two');
+    // The newline sits inside one quoted field, so the record is still intact.
+    expect(text).toContain('"line one\nline two"');
+  });
+
+  it('CHARACTERIZATION: does not neutralize spreadsheet formulas', async () => {
+    // A value starting with =, +, - or @ is written verbatim, so a spreadsheet
+    // evaluates it as a formula when the export is opened (CSV injection).
+    // Repository names and failure reasons come from GitHub and source systems.
+    await makeMigrations([
+      {
+        repositoryName: 'repo',
+        state: MigrationState.FAILED,
+        failureReason: '=HYPERLINK("https://example.test","click")',
+      },
+    ]);
+
+    expect(parseRows((await getCsv()).text)[1]).toContain(
+      '"=HYPERLINK(""https://example.test"",""click"")"',
+    );
   });
 });
