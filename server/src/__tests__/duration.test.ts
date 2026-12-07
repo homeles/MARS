@@ -126,3 +126,33 @@ describe('duration — sorting and export consumers', () => {
     ]);
   });
 });
+
+describe('duration — GraphQL serialization', () => {
+  it('serializes durations longer than 2^31 ms (~24.8 days) through the schema', async () => {
+    // Regression: `duration` was declared `Int` (32-bit) but holds milliseconds.
+    // A migration first observed as SUCCEEDED more than ~24.8 days after it
+    // was created (e.g. the first sync of an enterprise with old migrations)
+    // overflowed Int and failed the whole `allMigrations` query with
+    // "Int cannot represent non 32-bit signed integer value".
+    // Execute through Apollo Server, as the app does: importing `graphql`
+    // directly here would load a second copy of graphql-js under Vitest.
+    const { ApolloServer } = await import('@apollo/server');
+    const { typeDefs } = await import('../schema/typeDefs');
+    const server = new ApolloServer({ typeDefs, resolvers: resolvers as any });
+    await server.start();
+
+    const longDuration = 108 * 24 * 60 * 60 * 1000; // 9_331_200_000 ms
+    await makeMigrations([
+      { repositoryName: 'old-migration', state: MigrationState.SUCCEEDED, duration: longDuration },
+    ]);
+
+    const res = await server.executeOperation({
+      query: '{ allMigrations { totalCount nodes { repositoryName duration } } }',
+    });
+    await server.stop();
+
+    const result = (res.body as any).singleResult;
+    expect(result.errors).toBeUndefined();
+    expect(result.data.allMigrations.nodes[0].duration).toBe(longDuration);
+  });
+});

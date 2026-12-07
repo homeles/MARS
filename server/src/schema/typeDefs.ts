@@ -83,7 +83,7 @@ export const typeDefs = gql`
     enterpriseName: String!
     organizationName: String!
     targetOrganizationName: String
-    duration: Int
+    duration: Float
     migrationSource: MigrationSource
     migrationLogUrl: String
   }
