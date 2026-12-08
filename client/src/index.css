@@ -2,44 +2,116 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
-  line-height: 1.5;
-  font-weight: 400;
+/*
+ * Design tokens. Values are RGB triplets so Tailwind can apply opacity
+ * (e.g. bg-accent/10). Palettes follow GitHub Primer so MARS feels native next
+ * to github.com. All text tokens meet WCAG AA (>= 4.5:1) on canvas and surface.
+ */
+@layer base {
+  :root {
+    --canvas: 246 248 250;      /* page background   #f6f8fa */
+    --surface: 255 255 255;     /* cards, panels      #ffffff */
+    --subtle: 246 248 250;      /* table headers, wells */
+    --line: 208 215 222;        /* borders           #d0d7de */
+    --fg: 31 35 40;             /* primary text      #1f2328 */
+    --muted: 89 99 110;         /* secondary text    #59636e  (6.1:1) */
+    --accent: 9 105 218;        /* links, primary    #0969da */
+    --accent-fg: 255 255 255;
+    --success: 26 127 55;       /* #1a7f37 */
+    --danger: 207 34 46;        /* #cf222e */
+    --warning: 154 103 0;       /* #9a6700 */
+    --info: 9 105 218;
+    --queued: 130 80 223;       /* #8250df */
+    --shadow: 31 35 40;
+    color-scheme: light;
+  }
+
+  .dark {
+    --canvas: 13 17 23;         /* #0d1117 */
+    --surface: 22 27 34;        /* #161b22 */
+    --subtle: 21 26 33;
+    --line: 48 54 61;           /* #30363d */
+    --fg: 230 237 243;          /* #e6edf3 */
+    --muted: 145 152 161;       /* #9198a1  (6.0:1 on surface) */
+    --accent: 68 147 248;       /* #4493f8 */
+    --accent-fg: 255 255 255;
+    --success: 63 185 80;       /* #3fb950 */
+    --danger: 248 81 73;        /* #f85149 */
+    --warning: 210 153 34;      /* #d29922 */
+    --info: 68 147 248;
+    --queued: 171 125 248;      /* #ab7df8 */
+    --shadow: 1 4 9;
+    color-scheme: dark;
+  }
+
+  html {
+    @apply bg-canvas text-fg antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+
+  body {
+    margin: 0;
+    min-width: 320px;
+    min-height: 100vh;
+    @apply bg-canvas text-fg text-sm;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-accent/60 ring-offset-0;
+  }
 }
 
-body {
-  margin: 0;
-  min-width: 320px;
-  min-height: 100vh;
-}
+@layer components {
+  .card {
+    @apply rounded-xl border border-line bg-surface shadow-card;
+  }
 
-/* Custom utility classes */
-.shadow-card {
-  @apply shadow-md hover:shadow-lg transition-shadow duration-300;
-}
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 h-9 text-sm font-medium
+           transition-colors disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap;
+  }
+  .btn-primary {
+    @apply btn bg-accent text-accent-fg hover:bg-accent/90;
+  }
+  .btn-secondary {
+    @apply btn border border-line bg-surface text-fg hover:bg-subtle;
+  }
+  .btn-ghost {
+    @apply btn text-muted hover:bg-subtle hover:text-fg;
+  }
+  .btn-danger {
+    @apply btn border border-danger/40 bg-surface text-danger hover:bg-danger hover:text-white hover:border-danger;
+  }
 
-/* Status color indicators */
-.status-pending {
-  @apply bg-yellow-100 text-yellow-800 border-yellow-300;
-}
+  .input {
+    @apply h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm text-fg
+           placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent/30 focus:outline-none;
+  }
+  select.input {
+    @apply pr-8;
+  }
 
-.status-in-progress {
-  @apply bg-blue-100 text-blue-800 border-blue-300;
-}
+  .label {
+    @apply text-xs font-medium uppercase tracking-wide text-muted;
+  }
 
-.status-succeeded {
-  @apply bg-green-100 text-green-800 border-green-300;
-}
+  .table-head th {
+    @apply bg-subtle px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-muted
+           border-b border-line whitespace-nowrap;
+  }
+  .table-row td {
+    @apply px-4 py-3 border-b border-line text-sm align-middle;
+  }
 
-.status-failed {
-  @apply bg-red-100 text-red-800 border-red-300;
-}
+  .kbd {
+    @apply rounded border border-line bg-subtle px-1.5 py-0.5 font-mono text-[11px] text-muted;
+  }
 
-.status-queued {
-  @apply bg-purple-100 text-purple-800 border-purple-300;
-}
-
-.status-unknown {
-  @apply bg-gray-100 text-gray-800 border-gray-300;
+  .skeleton {
+    @apply relative overflow-hidden rounded bg-line/50;
+  }
+  .skeleton::after {
+    content: '';
+    @apply absolute inset-0 -translate-x-full animate-shimmer bg-gradient-to-r from-transparent via-surface/50 to-transparent;
+  }
 }

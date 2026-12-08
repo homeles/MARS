@@ -1,16 +1,34 @@
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, gql } from '@apollo/client';
+import axios from 'axios';
+import debounce from 'lodash.debounce';
+import {
+  CheckCircleIcon,
+  XCircleIcon,
+  SyncIcon,
+  ClockIcon,
+  RepoIcon,
+  DownloadIcon,
+  SearchIcon,
+  XIcon,
+  AlertIcon,
+  LinkExternalIcon,
+  TriangleUpIcon,
+  TriangleDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  GearIcon,
+} from '@primer/octicons-react';
 import StatsCard from '../components/StatsCard';
 import MigrationStatusBadge from '../components/MigrationStatusBadge';
-import Tooltip from '../components/Tooltip';
-import { MigrationState, Migration } from '../types';
+import { PageHeader, EmptyState, Alert, Skeleton, SegmentBar } from '../components/ui';
+import { Migration, MigrationState } from '../types';
 import { logger } from '../utils/logger';
 import { API_BASE_URL } from '../utils/apiConfig';
-import debounce from 'lodash.debounce';
-import axios from 'axios';
+import { formatDuration, formatRelative, formatDateTime, formatPercent, formatNumber } from '../utils/format';
+import { STATUS_GROUPS } from '../utils/status';
 
-// Get organizations query
 const GET_ORGANIZATIONS = gql`
   query GetOrganizations($enterprise: String!) {
     enterprise(slug: $enterprise) {
@@ -23,15 +41,21 @@ const GET_ORGANIZATIONS = gql`
   }
 `;
 
-// Main migrations query
 const GET_MIGRATIONS = gql`
-  query GetMigrations($state: MigrationState, $pageSize: Int, $page: Int, $orderBy: MigrationOrder, $search: String, $organizationName: String) {
+  query GetMigrations(
+    $states: [MigrationState!]
+    $pageSize: Int
+    $page: Int
+    $orderBy: MigrationOrder
+    $search: String
+    $organizationName: String
+  ) {
     allMigrations(
-      state: $state,
-      pageSize: $pageSize,
-      page: $page,
-      orderBy: $orderBy,
-      search: $search,
+      states: $states
+      pageSize: $pageSize
+      page: $page
+      orderBy: $orderBy
+      search: $search
       organizationName: $organizationName
     ) {
       nodes {
@@ -59,6 +83,7 @@ const GET_MIGRATIONS = gql`
         currentPage
       }
       totalCount
+      matchedCount
       completedCount
       failedCount
       inProgressCount
@@ -67,703 +92,448 @@ const GET_MIGRATIONS = gql`
   }
 `;
 
+type SortField = 'CREATED_AT' | 'REPOSITORY_NAME' | 'ORGANIZATION_NAME' | 'STATE' | 'WARNINGS_COUNT' | 'DURATION';
+type SortDir = 'ASC' | 'DESC';
+
+interface StoredFilters {
+  searchQuery?: string;
+  statusGroup?: string;
+  selectedOrg?: string;
+  pageSize?: number;
+  currentPage?: number;
+  sortField?: SortField;
+  sortDirection?: SortDir;
+}
+
+const STORAGE_KEY = 'dashboard_filters';
+
+const readFilters = (): StoredFilters => {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+};
+
+const writeFilters = (f: StoredFilters) => {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(f));
+  } catch (error) {
+    logger.error('Error saving filters to localStorage', { error });
+  }
+};
+
+const DURATION_HINT =
+  'Estimated: time between the migration being created and a sync first seeing it succeed. GitHub does not report when a migration finished, so shorter sync intervals give more accurate values.';
+
 export const Dashboard: React.FC = () => {
-  // Retrieve stored filters from localStorage
-  const getStoredFilters = () => {
-    try {
-      const storedFilters = localStorage.getItem('dashboard_filters');
-      return storedFilters ? JSON.parse(storedFilters) : null;
-    } catch (error) {
-      logger.error('Error parsing stored filters', { error });
-      return null;
-    }
-  };
-  
-  // Initialize state with values from localStorage or defaults
-  const storedFilters = getStoredFilters();
-  const [searchQuery, setSearchQuery] = useState(storedFilters?.searchQuery || '');
-  const [selectedStatus, setSelectedStatus] = useState<MigrationState | ''>(storedFilters?.selectedStatus || '');
-  const [selectedOrg, setSelectedOrg] = useState(storedFilters?.selectedOrg || '');
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [pageSize, setPageSize] = useState<number>(storedFilters?.pageSize || 30);
-  const [currentPage, setCurrentPage] = useState(storedFilters?.currentPage || 1);
-  
-  // Add debounced search query
-  const [debouncedSearch] = useState(() => 
-    debounce((query: string) => {
-      setCurrentPage(1); // Reset to first page when searching
-      refetch({
-        search: query || undefined,
-        page: 1
-      });
-      // Save the updated search to localStorage
-      saveFiltersToLocalStorage({ ...getStoredFilters(), searchQuery: query, currentPage: 1 });
-    }, 300)
-  );
-  
-  // Function to save filters to localStorage
-  const saveFiltersToLocalStorage = (filters: any) => {
-    try {
-      localStorage.setItem('dashboard_filters', JSON.stringify(filters));
-    } catch (error) {
-      logger.error('Error saving filters to localStorage', { error });
-    }
-  };
+  const navigate = useNavigate();
+  const stored = useMemo(readFilters, []);
 
-  // Fetch organizations for the dropdown
-  const { data: organizationsData } = useQuery(GET_ORGANIZATIONS, {
-    variables: { enterprise: import.meta.env.VITE_GITHUB_ENTERPRISE_NAME || '' }
+  const [searchInput, setSearchInput] = useState(stored.searchQuery || '');
+  const [searchQuery, setSearchQuery] = useState(stored.searchQuery || '');
+  const [statusGroup, setStatusGroup] = useState<string>(stored.statusGroup || '');
+  const [selectedOrg, setSelectedOrg] = useState(stored.selectedOrg || '');
+  const [pageSize, setPageSize] = useState<number>(stored.pageSize || 30);
+  const [currentPage, setCurrentPage] = useState<number>(stored.currentPage || 1);
+  const [sortField, setSortField] = useState<SortField>(stored.sortField || 'CREATED_AT');
+  const [sortDirection, setSortDirection] = useState<SortDir>(stored.sortDirection || 'DESC');
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // Persist every filter change.
+  useEffect(() => {
+    writeFilters({ searchQuery, statusGroup, selectedOrg, pageSize, currentPage, sortField, sortDirection });
+  }, [searchQuery, statusGroup, selectedOrg, pageSize, currentPage, sortField, sortDirection]);
+
+  // "/" focuses search, like GitHub.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const applySearch = useMemo(
+    () =>
+      debounce((q: string) => {
+        setSearchQuery(q);
+        setCurrentPage(1);
+      }, 300),
+    [],
+  );
+  useEffect(() => () => applySearch.cancel(), [applySearch]);
+
+  const { data: orgData } = useQuery(GET_ORGANIZATIONS, {
+    variables: { enterprise: import.meta.env.VITE_GITHUB_ENTERPRISE_NAME || '' },
+    skip: !import.meta.env.VITE_GITHUB_ENTERPRISE_NAME,
   });
-  const organizations = organizationsData?.enterprise?.organizations?.nodes?.map((node: { login: string }) => node.login) || [];
+  const organizations: string[] = orgData?.enterprise?.organizations?.nodes?.map((n: { login: string }) => n.login) || [];
 
-  // Add sort state management with localStorage persistence
-  const [sortField, setSortField] = useState<'CREATED_AT' | 'REPOSITORY_NAME' | 'ORGANIZATION_NAME' | 'STATE' | 'WARNINGS_COUNT' | 'DURATION'>(
-    storedFilters?.sortField || 'CREATED_AT'
-  );
-  const [sortDirection, setSortDirection] = useState<'ASC' | 'DESC'>(
-    storedFilters?.sortDirection || 'DESC'
-  );
+  const states = STATUS_GROUPS.find((g) => g.key === statusGroup)?.states;
 
-  const clearAllFilters = () => {
-    // Clear state
+  const { data, loading, error, previousData } = useQuery(GET_MIGRATIONS, {
+    variables: {
+      states: states && states.length ? states : undefined,
+      organizationName: selectedOrg || undefined,
+      pageSize,
+      page: currentPage,
+      orderBy: { field: sortField, direction: sortDirection },
+      search: searchQuery || undefined,
+    },
+    fetchPolicy: 'cache-and-network',
+    nextFetchPolicy: 'cache-first',
+  });
+
+  const result = (data ?? previousData)?.allMigrations;
+  const migrations: Migration[] = result?.nodes || [];
+  const pageInfo = result?.pageInfo;
+  const matched: number = result?.matchedCount ?? 0;
+  const totalPages = Math.max(1, pageInfo?.totalPages || 1);
+  const pageNow = Math.min(pageInfo?.currentPage || currentPage, totalPages);
+  const initialLoading = loading && !result;
+
+  const stats = {
+    total: result?.totalCount ?? 0,
+    succeeded: result?.completedCount ?? 0,
+    failed: result?.failedCount ?? 0,
+    inProgress: result?.inProgressCount ?? 0,
+    queued: result?.queuedMigrations ?? 0,
+  };
+  const anyFilter = !!(searchQuery || statusGroup || selectedOrg);
+
+  const toggleStatus = (key: string) => {
+    setStatusGroup((cur) => (cur === key ? '' : key));
+    setCurrentPage(1);
+  };
+
+  const clearAll = () => {
+    applySearch.cancel();
+    setSearchInput('');
     setSearchQuery('');
-    setSelectedStatus('');
+    setStatusGroup('');
     setSelectedOrg('');
     setCurrentPage(1);
-    
-    // Clear localStorage
-    localStorage.removeItem('dashboard_filters');
-    
-    // Refetch with cleared filters
-    refetch({
-      search: undefined,
-      state: undefined,
-      organizationName: undefined,
-      page: 1
-    });
   };
 
-  // CSV export functionality
-  const [isExporting, setIsExporting] = useState(false);
-  const exportToCSV = async () => {
-    try {
-      setIsExporting(true);
-      logger.info('Starting CSV export...');
-      
-      const response = await axios.get(`${API_BASE_URL}/api/migrations/export/csv`, {
-        responseType: 'blob', // Important for handling binary data
-      });
+  const handleSort = (field: SortField) => {
+    if (field === sortField) {
+      setSortDirection((d) => (d === 'ASC' ? 'DESC' : 'ASC'));
+    } else {
+      setSortField(field);
+      setSortDirection(field === 'REPOSITORY_NAME' || field === 'ORGANIZATION_NAME' ? 'ASC' : 'DESC');
+    }
+    setCurrentPage(1);
+  };
 
-      // Create blob URL and trigger download
-      const blob = new Blob([response.data], { type: 'text/csv' });
-      const url = window.URL.createObjectURL(blob);
+  const exportToCSV = useCallback(async () => {
+    setIsExporting(true);
+    setExportError(null);
+    try {
+      const response = await axios.get(`${API_BASE_URL}/api/migrations/export/csv`, { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'text/csv' }));
+      const match = /filename="(.+)"/.exec(response.headers['content-disposition'] || '');
       const link = document.createElement('a');
       link.href = url;
-      
-      // Extract filename from response headers or use default
-      const contentDisposition = response.headers['content-disposition'];
-      let filename = 'migrations-export.csv';
-      if (contentDisposition) {
-        const filenameMatch = contentDisposition.match(/filename="(.+)"/);
-        if (filenameMatch) {
-          filename = filenameMatch[1];
-        }
-      }
-      
-      link.setAttribute('download', filename);
+      link.setAttribute('download', match?.[1] || 'migrations-export.csv');
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-      
-      logger.info('CSV export completed successfully');
-    } catch (error) {
-      logger.error('Error exporting CSV:', { 
-        error: error instanceof Error ? error.message : 'Unknown error' 
-      });
-      alert('Failed to export CSV. Please try again.');
+    } catch (e) {
+      logger.error('Error exporting CSV', { error: e instanceof Error ? e.message : 'Unknown error' });
+      setExportError('Export failed. Check that the API is reachable and try again.');
     } finally {
       setIsExporting(false);
     }
-  };
+  }, []);
 
-  const handleSort = (field: typeof sortField) => {
-    let newDirection: 'ASC' | 'DESC';
-    
-    if (field === sortField) {
-      // If clicking the same field, toggle direction
-      newDirection = sortDirection === 'ASC' ? 'DESC' : 'ASC';
-      setSortDirection(newDirection);
-    } else {
-      // If clicking a new field, set it with DESC direction
-      setSortField(field);
-      newDirection = 'DESC';
-      setSortDirection(newDirection);
-    }
-    
-    // Save updated sort preferences to localStorage
-    const currentFilters = getStoredFilters() || {};
-    saveFiltersToLocalStorage({
-      ...currentFilters,
-      sortField: field,
-      sortDirection: newDirection
-    });
-  };
-
-  // Update useQuery variables to include current sort
-  const { data, loading, error, refetch } = useQuery(GET_MIGRATIONS, {
-    variables: { 
-      state: selectedStatus || undefined,
-      organizationName: selectedOrg || undefined,
-      pageSize,
-      page: currentPage,
-      orderBy: {
-        field: sortField,
-        direction: sortDirection
-      },
-      search: searchQuery || undefined
-    },
-    fetchPolicy: 'cache-and-network', // Change this to fetch from network and update cache
-    nextFetchPolicy: 'cache-first' // Use cache for subsequent requests until variables change
-  });
-
-  // Handle search input changes
-  const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    setSearchQuery(value);
-    debouncedSearch(value);
-    // Note: We don't need to save here because debouncedSearch already saves to localStorage
-  };
-
-  const migrations = data?.allMigrations?.nodes || [];
-  const pageInfo = data?.allMigrations?.pageInfo;
-  const totalCount = data?.allMigrations?.totalCount || 0;
-  const totalPages = pageInfo?.totalPages || Math.ceil(totalCount / pageSize);
-  
-  const stats = {
-    total: data?.allMigrations?.totalCount || 0,
-    succeeded: data?.allMigrations?.completedCount || 0,
-    failed: data?.allMigrations?.failedCount || 0,
-    inProgress: data?.allMigrations?.inProgressCount || 0,
-    queued: data?.allMigrations?.queuedMigrations || 0
-  };
-
-  const renderRow = (migration: Migration) => {
-    const repoUrl = `https://github.com/${migration.organizationName}/${migration.repositoryName}`;
-    const isSuccessful = migration.state === MigrationState.SUCCEEDED;
-    const truncatedRepoName = migration.repositoryName.length > 25 
-      ? `${migration.repositoryName.substring(0, 25)}...` 
-      : migration.repositoryName;
-    
+  const SortHeader: React.FC<{ field: SortField; children: React.ReactNode; className?: string; title?: string }> = ({
+    field,
+    children,
+    className = '',
+    title,
+  }) => {
+    const active = sortField === field;
     return (
-      <tr key={migration.id} className="hover:bg-gray-50 dark:hover:bg-gray-700">
-        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100">
-          <Link 
-            to={`/migrations/${migration.id}`}
-            className="hover:text-primary-600 dark:hover:text-primary-400"
-            title={migration.repositoryName}
-          >
-            {truncatedRepoName}
-          </Link>
-        </td>
-        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900 dark:text-gray-100">
-          {migration.organizationName}
-        </td>
-        <td className="px-6 py-4 whitespace-nowrap">
-          <MigrationStatusBadge status={migration.state} />
-        </td>
-        <td className="px-6 py-4 whitespace-nowrap text-center">
-          {isSuccessful ? (
-            <a
-              href={repoUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center text-primary-600 hover:text-primary-800 dark:text-primary-400 dark:hover:text-primary-300"
-              title="Open in GitHub"
-            >
-              <svg
-                className="w-5 h-5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-                xmlns="http://www.w3.org/200/svg"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                />
-              </svg>
-            </a>
-          ) : (
-            <span className="text-gray-400 dark:text-gray-600" title="Repository not yet available">
-              -
-            </span>
-          )}
-        </td>
-        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-300">
-          {migration.createdAt ? new Date(migration.createdAt).toLocaleDateString('en-US', {
-            year: 'numeric',
-            month: 'short',
-            day: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit'
-          }) : '-'}
-        </td>
-        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-300">
-          {migration.warningsCount || 0}
-        </td>
-        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-300">
-          <Tooltip 
-            text="The duration is not a value directly reported by the migration process. Instead, it is estimated based on the time difference between when the migration was created and when the sync process last detected the status change for example, from In-Progress to Completed. Reducing the sync interval provides a more accurate duration estimate"
-            position="right"
-            width={350}
-          >
-            <span className="flex items-center cursor-help">
-              {migration.duration ? `${Math.round(migration.duration / 1000 / 60)} mins` : '-'}
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 ml-1 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-            </span>
-          </Tooltip>
-        </td>
-        <td className="px-6 py-4 whitespace-nowrap text-sm text-red-500 dark:text-red-400 truncate max-w-xs">
-          {migration.failureReason || '-'}
-        </td>
-      </tr>
-    );
-  };
-
-  // Clear pagination when filters change
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [selectedStatus, selectedOrg, pageSize]);
-
-  const PaginationButton: React.FC<{
-    onClick: () => void;
-    disabled?: boolean;
-    active?: boolean;
-    children: React.ReactNode;
-  }> = ({ onClick, disabled, active, children }) => (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      className={`px-3 py-2 text-sm rounded-md ${
-        disabled
-          ? 'bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed'
-          : active
-          ? 'bg-primary-600 text-white'
-          : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
-      } border border-gray-300 dark:border-gray-600`}
-    >
-      {children}
-    </button>
-  );
-
-  const generatePageNumbers = (currentPage: number, totalPages: number) => {
-    const delta = 2;
-    const range = [];
-    const rangeWithDots = [];
-    let l;
-
-    range.push(1);
-
-    for (let i = currentPage - delta; i <= currentPage + delta; i++) {
-      if (i < totalPages && i > 1) {
-        range.push(i);
-      }
-    }
-
-    range.push(totalPages);
-
-    for (let i of range) {
-      if (l) {
-        if (i - l === 2) {
-          rangeWithDots.push(l + 1);
-        } else if (i - l !== 1) {
-          rangeWithDots.push('...');
-        }
-      }
-      rangeWithDots.push(i);
-      l = i;
-    }
-
-    return rangeWithDots;
-  };
-
-  const goToPage = async (page: number) => {
-    if (page < 1 || page > totalPages || page === currentPage || loadingMore) return;
-    
-    setLoadingMore(true);
-    try {
-      setCurrentPage(page);
-      
-      // Save the current page to localStorage
-      const currentFilters = getStoredFilters() || {};
-      saveFiltersToLocalStorage({
-        ...currentFilters,
-        currentPage: page
-      });
-      
-      await refetch({
-        page,
-        pageSize,
-        state: selectedStatus || undefined,
-        organizationName: selectedOrg || undefined,
-        orderBy: {
-          field: sortField,
-          direction: sortDirection
-        },
-        search: searchQuery || undefined
-      });
-    } catch (error) {
-      logger.error('Error navigating to page', {
-        error: error instanceof Error ? error.message : 'Unknown error'
-      });
-    } finally {
-      setLoadingMore(false);
-    }
-  };
-
-  const SortableHeader: React.FC<{ 
-    field: typeof sortField;
-    title: string;
-    className?: string;
-  }> = ({ field, title, className = '' }) => {
-    const isCurrentSort = sortField === field;
-    const sortIcon = isCurrentSort ? (
-      sortDirection === 'ASC' ? '↑' : '↓'
-    ) : '↕';
-
-    return (
-      <th 
-        className={`${className} cursor-pointer group`}
-        onClick={() => handleSort(field)}
-      >
-        <div className="flex items-center space-x-1">
-          <span>{title}</span>
-          <span className={`${isCurrentSort ? 'opacity-100' : 'opacity-0 group-hover:opacity-50'}`}>
-            {sortIcon}
+      <th className={className} aria-sort={active ? (sortDirection === 'ASC' ? 'ascending' : 'descending') : 'none'} title={title}>
+        <button type="button" onClick={() => handleSort(field)}
+          className={`group inline-flex items-center gap-1 uppercase tracking-wide ${active ? 'text-fg' : 'hover:text-fg'}`}>
+          {children}
+          <span className={active ? 'text-accent' : 'opacity-0 group-hover:opacity-60'}>
+            {active && sortDirection === 'ASC' ? <TriangleUpIcon size={14} /> : <TriangleDownIcon size={14} />}
           </span>
-        </div>
+        </button>
       </th>
     );
   };
 
-  return (
-    <div className="container mx-auto px-4 py-6; space-y-8">
-      <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Migration Dashboard</h1>
-        <button
-          onClick={exportToCSV}
-          disabled={isExporting}
-          className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-lg text-white bg-primary-600 hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed"
-          title="Export all migrations to CSV file"
-        >
-          {isExporting ? (
-            <>
-              <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-              </svg>
-              Exporting...
-            </>
-          ) : (
-            <>
-              <svg
-                className="-ml-1 mr-2 h-4 w-4"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                />
-              </svg>
-              Export CSV
-            </>
-          )}
-        </button>
-      </div>
+  const statusCards = [
+    { key: 'SUCCEEDED', title: 'Succeeded', value: stats.succeeded, tone: 'success' as const, icon: <CheckCircleIcon size={18} />,
+      hint: stats.total ? `${formatPercent(stats.succeeded, stats.total)} of total` : undefined },
+    { key: 'FAILED', title: 'Failed', value: stats.failed, tone: 'danger' as const, icon: <XCircleIcon size={18} />,
+      hint: stats.total ? `${formatPercent(stats.failed, stats.total)} of total` : undefined },
+    { key: 'IN_PROGRESS', title: 'In progress', value: stats.inProgress, tone: 'info' as const, icon: <SyncIcon size={18} />,
+      hint: 'Running or validating' },
+    { key: 'QUEUED', title: 'Queued', value: stats.queued, tone: 'queued' as const, icon: <ClockIcon size={18} />,
+      hint: 'Waiting to start' },
+  ];
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6 mb-8">
-        <StatsCard
-          title="Total Migrations"
-          value={stats.total}
-          icon={<svg className="w-6 h-6 text-primary-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-          </svg>}
-        />
-        <StatsCard
-          title="Successful Migrations"
-          value={stats.succeeded}
-          trend={{ value: 12, isPositive: true }}
-        />
-        <StatsCard
-          title="Failed Migrations"
-          value={stats.failed}
-        />
-        <StatsCard
-          title="Queued"
-          value={stats.queued}
-          icon={<svg className="w-6 h-6 text-primary-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-          </svg>}
-        />
-        <StatsCard
-          title="In Progress"
-          value={stats.inProgress}
-        />
-      </div>
-
-      {/* Search and Filters */}
-      <div className="flex flex-wrap gap-4 mb-6">
-        <div className="flex-1">
-          <input
-            type="text"
-            placeholder="Search repositories..."
-            value={searchQuery}
-            onChange={handleSearchChange}
-            className="w-full px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 focus:ring-2 focus:ring-primary-500"
+  // Empty database: guide the user to the first sync instead of an empty table.
+  if (!initialLoading && !error && stats.total === 0 && !anyFilter) {
+    return (
+      <>
+        <PageHeader title="Migrations" description="Track GitHub Enterprise Importer migrations across your enterprise." />
+        <div className="card">
+          <EmptyState
+            icon={<RepoIcon size={24} />}
+            title="No migrations yet"
+            description="MARS hasn't synced any migrations. Choose the organizations to track in Settings and run your first sync."
+            action={
+              <Link to="/settings" className="btn-primary">
+                <GearIcon size={16} /> Go to Settings
+              </Link>
+            }
           />
         </div>
-        <select
-          value={selectedStatus}
-          onChange={(e) => {
-            const value = e.target.value as MigrationState | '';
-            setSelectedStatus(value);
-            // Save status filter to localStorage
-            const currentFilters = getStoredFilters() || {};
-            saveFiltersToLocalStorage({
-              ...currentFilters,
-              selectedStatus: value,
-              currentPage: 1  // Reset to first page when filtering
-            });
-          }}
-          className="px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
-        >
-          <option value="">All Statuses</option>
-          {(Object.values(MigrationState) as MigrationState[]).map(status => (
-            <option key={status} value={status}>{status}</option>
-          ))}
-        </select>
-        <select
-          value={selectedOrg}
-          onChange={(e) => {
-            const value = e.target.value;
-            setSelectedOrg(value);
-            // Save org filter to localStorage
-            const currentFilters = getStoredFilters() || {};
-            saveFiltersToLocalStorage({
-              ...currentFilters,
-              selectedOrg: value,
-              currentPage: 1  // Reset to first page when filtering
-            });
-          }}
-          className="px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
-        >
-          <option value="">All Organizations</option>
-          {organizations.map((org: string) => (
-            <option key={org} value={org}>{org}</option>
-          ))}
-        </select>
-        <select
-          value={pageSize}
-          onChange={(e) => {
-            const value = Number(e.target.value);
-            setPageSize(value);
-            // Save page size to localStorage
-            const currentFilters = getStoredFilters() || {};
-            saveFiltersToLocalStorage({
-              ...currentFilters,
-              pageSize: value,
-              currentPage: 1  // Reset to first page when changing page size
-            });
-          }}
-          className="px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
-        >
-          <option value={10}>10 per page</option>
-          <option value={30}>30 per page</option>
-          <option value={50}>50 per page</option>
-          <option value={100}>100 per page</option>
-        </select>
-        {(searchQuery || selectedStatus || selectedOrg) && (
-          <button
-            onClick={clearAllFilters}
-            className="px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-gray-600 flex items-center gap-2"
-            title="Clear all filters"
-          >
-            <svg
-              className="w-5 h-5"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-              xmlns="http://www.w3.org/200/svg"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M6 18L18 6M6 6l12 12"
-              />
-            </svg>
-            Clear Filters
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader
+        title="Migrations"
+        description={
+          initialLoading ? 'Loading…' : (
+            <>
+              {formatNumber(stats.total)} migration{stats.total === 1 ? '' : 's'} tracked
+              {import.meta.env.VITE_GITHUB_ENTERPRISE_NAME && <> in <span className="font-medium text-fg">{import.meta.env.VITE_GITHUB_ENTERPRISE_NAME}</span></>}
+            </>
+          )
+        }
+        actions={
+          <button type="button" onClick={exportToCSV} disabled={isExporting || stats.total === 0} className="btn-secondary" title="Download every migration as CSV">
+            {isExporting ? <SyncIcon size={16} className="animate-spin" /> : <DownloadIcon size={16} />}
+            {isExporting ? 'Exporting…' : 'Export CSV'}
           </button>
-        )}
+        }
+      />
+
+      {exportError && <div className="mb-4"><Alert>{exportError}</Alert></div>}
+
+      {/* Overview: total + status cards that double as filters */}
+      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <div className="card col-span-2 flex flex-col justify-between p-4 lg:col-span-1">
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="text-xs font-medium text-muted">Total migrations</p>
+              {initialLoading ? <Skeleton className="mt-2 h-7 w-16" /> :
+                <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{formatNumber(stats.total)}</p>}
+            </div>
+            <div className="rounded-lg bg-accent/10 p-2 text-accent"><RepoIcon size={18} /></div>
+          </div>
+          <SegmentBar
+            className="mt-3 h-1.5"
+            segments={[
+              { label: 'Succeeded', value: stats.succeeded, className: 'bg-success' },
+              { label: 'Failed', value: stats.failed, className: 'bg-danger' },
+              { label: 'In progress', value: stats.inProgress, className: 'bg-info' },
+              { label: 'Queued', value: stats.queued, className: 'bg-queued' },
+            ]}
+          />
+        </div>
+        {statusCards.map((c) => (
+          <StatsCard
+            key={c.key}
+            title={c.title}
+            value={formatNumber(c.value)}
+            hint={c.hint}
+            icon={c.icon}
+            tone={c.tone}
+            loading={initialLoading}
+            onClick={() => toggleStatus(c.key)}
+            active={statusGroup === c.key}
+          />
+        ))}
       </div>
 
-      {/* Migrations Table */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow-card">
+      {/* Table */}
+      <section className="card overflow-hidden">
+        <div className="flex flex-col gap-3 border-b border-line p-3 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-muted"><SearchIcon size={16} /></span>
+            <input
+              ref={searchRef}
+              type="search"
+              value={searchInput}
+              onChange={(e) => {
+                setSearchInput(e.target.value);
+                applySearch(e.target.value);
+              }}
+              placeholder="Search repositories, organizations or failure reasons"
+              aria-label="Search migrations"
+              className="input pl-9 pr-10"
+            />
+            {!searchInput && <span className="pointer-events-none absolute inset-y-0 right-3 hidden items-center sm:flex"><kbd className="kbd">/</kbd></span>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={statusGroup}
+              onChange={(e) => { setStatusGroup(e.target.value); setCurrentPage(1); }}
+              className="input w-auto"
+              aria-label="Filter by status"
+            >
+              <option value="">All statuses</option>
+              {STATUS_GROUPS.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
+            </select>
+            <select
+              value={selectedOrg}
+              onChange={(e) => { setSelectedOrg(e.target.value); setCurrentPage(1); }}
+              className="input w-auto max-w-[14rem]"
+              aria-label="Filter by organization"
+            >
+              <option value="">All organizations</option>
+              {organizations.map((org) => <option key={org} value={org}>{org}</option>)}
+            </select>
+            {anyFilter && (
+              <button type="button" onClick={clearAll} className="btn-ghost">
+                <XIcon size={16} /> Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        {error && <div className="p-4"><Alert title="Couldn't load migrations">{error.message}</Alert></div>}
+
         <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-            <thead className="bg-gray-50 dark:bg-gray-900">
+          <table className="min-w-full">
+            <thead className="table-head">
               <tr>
-                <SortableHeader
-                  field="REPOSITORY_NAME"
-                  title="Repository"
-                  className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider"
-                />
-                <SortableHeader
-                  field="ORGANIZATION_NAME"
-                  title="Organization"
-                  className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider"
-                />
-                <SortableHeader
-                  field="STATE"
-                  title="Status"
-                  className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider"
-                />
-                <th className="px-6 py-3 text-center text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  GitHub
-                </th>
-                <SortableHeader
-                  field="CREATED_AT"
-                  title="Created"
-                  className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider"
-                />
-                <SortableHeader
-                  field="WARNINGS_COUNT"
-                  title="Warnings"
-                  className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider"
-                />
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  <div className="flex items-center cursor-pointer" onClick={() => handleSort('DURATION')}>
-                    <Tooltip 
-                      text="The duration is not a value directly reported by the migration process. Instead, it is estimated based on the time difference between when the migration was created and when the sync process last detected the status change for example, from In-Progress to Completed. Reducing the sync interval provides a more accurate duration estimate"
-                      position="bottom"
-                      width={350}
-                    >
-                      <div className="flex items-center">
-                        <span>Duration</span>
-                        <span className={`ml-1 ${sortField === 'DURATION' ? 'opacity-100' : 'opacity-0 group-hover:opacity-50'}`}>
-                          {sortField === 'DURATION' ? (sortDirection === 'ASC' ? '↑' : '↓') : '↕'}
-                        </span>
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 ml-1 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                      </div>
-                    </Tooltip>
-                  </div>
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Failure Reason
-                </th>
+                <SortHeader field="REPOSITORY_NAME">Repository</SortHeader>
+                <SortHeader field="STATE" className="hidden sm:table-cell">Status</SortHeader>
+                <SortHeader field="CREATED_AT">Started</SortHeader>
+                <SortHeader field="DURATION" className="hidden text-right md:table-cell" title={DURATION_HINT}>Duration*</SortHeader>
+                <SortHeader field="WARNINGS_COUNT" className="hidden text-right md:table-cell">Warnings</SortHeader>
+                <th className="hidden lg:table-cell">Details</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-              {loading && !loadingMore ? (
+            <tbody className={loading && result ? 'opacity-60 transition-opacity' : ''}>
+              {initialLoading &&
+                Array.from({ length: 6 }).map((_, i) => (
+                  <tr key={i} className="table-row">
+                    <td><Skeleton className="h-4 w-48" /><Skeleton className="mt-2 h-3 w-24" /></td>
+                    <td className="hidden sm:table-cell"><Skeleton className="h-5 w-20 rounded-full" /></td>
+                    <td><Skeleton className="h-4 w-24" /></td>
+                    <td className="hidden md:table-cell"><Skeleton className="ml-auto h-4 w-12" /></td>
+                    <td className="hidden md:table-cell"><Skeleton className="ml-auto h-4 w-6" /></td>
+                    <td className="hidden lg:table-cell"><Skeleton className="h-4 w-40" /></td>
+                  </tr>
+                ))}
+
+              {!initialLoading && migrations.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-6 py-4 text-center text-gray-500 dark:text-gray-400">
-                    Loading...
+                  <td colSpan={6}>
+                    <EmptyState
+                      icon={<SearchIcon size={24} />}
+                      title="No migrations match these filters"
+                      description="Try a different search term, status or organization."
+                      action={<button type="button" onClick={clearAll} className="btn-secondary">Clear filters</button>}
+                    />
                   </td>
                 </tr>
-              ) : error ? (
-                <tr>
-                  <td colSpan={8} className="px-6 py-4 text-center text-red-500 dark:text-red-400">
-                    Error loading migrations
-                  </td>
-                </tr>
-              ) : migrations.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-6 py-4 text-center text-gray-500 dark:text-gray-400">
-                    No migrations found
-                  </td>
-                </tr>
-              ) : (
-                <>
-                  {migrations.map((m: Migration) => renderRow(m))}
-                  {loadingMore && (
-                    <tr>
-                      <td colSpan={8} className="px-6 py-4 text-center text-gray-500 dark:text-gray-400">
-                        Loading more...
-                      </td>
-                    </tr>
-                  )}
-                </>
               )}
+
+              {migrations.map((m) => {
+                const failed = m.state === MigrationState.FAILED || m.state === MigrationState.FAILED_VALIDATION;
+                return (
+                  <tr
+                    key={m.id}
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement).closest('a,button')) return;
+                      navigate(`/migrations/${m.id}`);
+                    }}
+                    className="table-row cursor-pointer transition-colors hover:bg-subtle"
+                  >
+                    <td className="max-w-[22rem]">
+                      <Link to={`/migrations/${m.id}`} className="block truncate font-medium text-fg hover:text-accent" title={m.repositoryName}>
+                        {m.repositoryName}
+                      </Link>
+                      <span className="mt-0.5 block truncate text-xs text-muted">{m.organizationName}</span>
+                      <span className="mt-1.5 block sm:hidden"><MigrationStatusBadge status={m.state} /></span>
+                    </td>
+                    <td className="hidden sm:table-cell"><MigrationStatusBadge status={m.state} /></td>
+                    <td className="whitespace-nowrap">
+                      <span title={formatDateTime(m.createdAt)}>{formatRelative(m.createdAt)}</span>
+                    </td>
+                    <td className="hidden whitespace-nowrap text-right tabular-nums text-muted md:table-cell" title={DURATION_HINT}>{formatDuration(m.duration)}</td>
+                    <td className="hidden text-right tabular-nums md:table-cell">
+                      {m.warningsCount ? (
+                        <span className="inline-flex items-center gap-1 text-warning"><AlertIcon size={14} />{m.warningsCount}</span>
+                      ) : (
+                        <span className="text-muted">0</span>
+                      )}
+                    </td>
+                    <td className="hidden max-w-[24rem] lg:table-cell">
+                      {failed && m.failureReason ? (
+                        <span className="line-clamp-2 text-xs text-danger" title={m.failureReason}>{m.failureReason}</span>
+                      ) : m.state === MigrationState.SUCCEEDED ? (
+                        <a
+                          href={`https://github.com/${m.organizationName}/${m.repositoryName}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-muted hover:text-accent"
+                        >
+                          <LinkExternalIcon size={12} /> View on GitHub
+                        </a>
+                      ) : (
+                        <span className="text-xs text-muted">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
 
-        {/* Pagination Controls */}
-        <div className="px-6 py-4 border-t border-gray-200 dark:border-gray-700">
-          <div className="flex flex-col items-center justify-center space-y-3">
-            <div className="flex items-center space-x-2">
-              <PaginationButton
-                onClick={() => goToPage(1)}
-                disabled={currentPage === 1 || loadingMore}
+        {/* Footer: counts, page size, pager */}
+        {matched > 0 && (
+          <div className="flex flex-col items-center justify-between gap-3 border-t border-line px-4 py-3 text-sm text-muted sm:flex-row">
+            <div className="flex items-center gap-3">
+              <span>
+                {formatNumber((pageNow - 1) * pageSize + 1)}–{formatNumber(Math.min(pageNow * pageSize, matched))} of{' '}
+                <span className="font-medium text-fg">{formatNumber(matched)}</span>
+              </span>
+              <select
+                value={pageSize}
+                onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
+                className="input h-8 w-auto py-0 text-xs"
+                aria-label="Rows per page"
               >
-                ««
-              </PaginationButton>
-              <PaginationButton
-                onClick={() => goToPage(currentPage - 1)}
-                disabled={currentPage === 1 || loadingMore}
-              >
-                «
-              </PaginationButton>
-              
-              {generatePageNumbers(currentPage, totalPages).map((pageNum, idx) => (
-                <React.Fragment key={idx}>
-                  {pageNum === '...' ? (
-                    <span className="px-3 py-2 text-gray-500 dark:text-gray-400">...</span>
-                  ) : (
-                    <PaginationButton
-                      onClick={() => goToPage(Number(pageNum))}
-                      active={currentPage === pageNum}
-                      disabled={loadingMore}
-                    >
-                      {pageNum}
-                    </PaginationButton>
-                  )}
-                </React.Fragment>
-              ))}
-              
-              <PaginationButton
-                onClick={() => goToPage(currentPage + 1)}
-                disabled={currentPage === totalPages || loadingMore || !pageInfo?.hasNextPage}
-              >
-                »
-              </PaginationButton>
-              <PaginationButton
-                onClick={() => goToPage(totalPages)}
-                disabled={currentPage === totalPages || loadingMore || !pageInfo?.hasNextPage}
-              >
-                »»
-              </PaginationButton>
+                {[10, 30, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
+              </select>
             </div>
-            <div className="text-sm text-gray-600 dark:text-gray-300">
-              Showing {migrations.length} of {totalCount} migrations (Page {currentPage} of {totalPages})
+            <div className="flex items-center gap-1">
+              <button type="button" className="btn-ghost h-8 px-2" disabled={pageNow <= 1} onClick={() => setCurrentPage(pageNow - 1)} aria-label="Previous page">
+                <ChevronLeftIcon size={16} />
+              </button>
+              <span className="px-2 tabular-nums">Page {pageNow} of {totalPages}</span>
+              <button type="button" className="btn-ghost h-8 px-2" disabled={pageNow >= totalPages} onClick={() => setCurrentPage(pageNow + 1)} aria-label="Next page">
+                <ChevronRightIcon size={16} />
+              </button>
             </div>
           </div>
-        </div>
-      </div>
-    </div>
+        )}
+      </section>
+      <p className="mt-3 text-xs text-muted">* {DURATION_HINT}</p>
+    </>
   );
 };
 

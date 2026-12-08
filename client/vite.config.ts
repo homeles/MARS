@@ -21,6 +21,18 @@ export default defineConfig({
       '/api': { target: apiTarget, changeOrigin: true },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Split large, rarely-changing libraries into their own cached chunks.
+        manualChunks: {
+          react: ['react', 'react-dom', 'react-router-dom'],
+          apollo: ['@apollo/client', 'graphql', 'graphql-ws'],
+          charts: ['chart.js', 'react-chartjs-2'],
+        },
+      },
+    },
+  },
   define: {
     'process.env.GITHUB_TOKEN': JSON.stringify(process.env.VITE_GITHUB_TOKEN),
     'process.env.GITHUB_ENTERPRISE_NAME': JSON.stringify(process.env.VITE_GITHUB_ENTERPRISE_NAME)

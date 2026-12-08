@@ -9,9 +9,9 @@ import Reporting from './pages/Reporting';
 
 export const App: React.FC = () => {
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+    <div className="min-h-screen bg-canvas">
       <Navbar />
-      <div className="container mx-auto px-4 py-8">
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/dashboard" element={<Dashboard />} />
@@ -20,9 +20,9 @@ export const App: React.FC = () => {
           <Route path="/reporting" element={<Reporting />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
-      </div>
+      </main>
     </div>
   );
-}
+};
 
 export default App;

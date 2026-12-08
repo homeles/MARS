@@ -285,3 +285,45 @@ describe('allMigrations — node shape', () => {
     expect(node.migrationSource).toMatchObject({ type: 'GITHUB_ARCHIVE' });
   });
 });
+
+describe('allMigrations — states filter', () => {
+  it('returns only rows in any of the given states', async () => {
+    await makeMigrations([
+      { repositoryName: 'ok', state: MigrationState.SUCCEEDED },
+      { repositoryName: 'bad', state: MigrationState.FAILED },
+      { repositoryName: 'invalid', state: MigrationState.FAILED_VALIDATION },
+      { repositoryName: 'waiting', state: MigrationState.QUEUED },
+    ]);
+
+    const result = await allMigrations({
+      states: [MigrationState.FAILED, MigrationState.FAILED_VALIDATION],
+      orderBy: { field: 'REPOSITORY_NAME', direction: 'ASC' },
+    });
+
+    expect(result.nodes.map((n: any) => n.repositoryName)).toEqual(['bad', 'invalid']);
+    expect(result.pageInfo.totalPages).toBe(1);
+    expect(result.matchedCount).toBe(2);
+    // Counts describe the whole set matched by the other filters, so the
+    // dashboard's status breakdown stays visible while one status is selected.
+    expect(result.totalCount).toBe(4);
+    expect(result.completedCount).toBe(1);
+    expect(result.failedCount).toBe(2);
+    expect(result.queuedMigrations).toBe(1);
+  });
+
+  it('treats an empty list as no filter', async () => {
+    await makeMigrations([{ repositoryName: 'a' }, { repositoryName: 'b', state: MigrationState.FAILED }]);
+
+    expect((await allMigrations({ states: [] })).nodes).toHaveLength(2);
+  });
+
+  it('intersects with `state` when both are given', async () => {
+    await makeMigrations([
+      { repositoryName: 'bad', state: MigrationState.FAILED },
+      { repositoryName: 'ok', state: MigrationState.SUCCEEDED },
+    ]);
+
+    expect((await allMigrations({ state: MigrationState.FAILED, states: [MigrationState.FAILED] })).nodes).toHaveLength(1);
+    expect((await allMigrations({ state: MigrationState.SUCCEEDED, states: [MigrationState.FAILED] })).nodes).toHaveLength(0);
+  });
+});

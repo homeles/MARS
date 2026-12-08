@@ -1,10 +1,23 @@
-import React from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import React, { useState } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, gql } from '@apollo/client';
+import {
+  LinkExternalIcon,
+  TrashIcon,
+  CopyIcon,
+  CheckIcon,
+  AlertIcon,
+  XCircleIcon,
+  RepoIcon,
+  OrganizationIcon,
+  FileIcon,
+  ArrowRightIcon,
+} from '@primer/octicons-react';
 import MigrationStatusBadge from '../components/MigrationStatusBadge';
-import Tooltip from '../components/Tooltip';
-import { Migration } from '../types';
+import { PageHeader, Card, Field, Alert, Skeleton, EmptyState } from '../components/ui';
+import { Migration, MigrationState } from '../types';
 import { logger } from '../utils/logger';
+import { formatDateTime, formatDuration, formatRelative, formatSourceType } from '../utils/format';
 
 const DELETE_MIGRATION = gql`
   mutation DeleteMigration($id: ID!) {
@@ -39,267 +52,218 @@ const GET_MIGRATION = gql`
   }
 `;
 
+const CopyButton: React.FC<{ value: string; label: string }> = ({ value, label }) => {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        } catch {
+          /* clipboard unavailable over plain HTTP on some browsers */
+        }
+      }}
+      className="ml-1 inline-flex rounded p-1 text-muted hover:bg-subtle hover:text-fg"
+      aria-label={`Copy ${label}`}
+      title={copied ? 'Copied' : `Copy ${label}`}
+    >
+      {copied ? <CheckIcon size={14} className="text-success" /> : <CopyIcon size={14} />}
+    </button>
+  );
+};
+
+const ExternalLink: React.FC<{ href: string; children: React.ReactNode }> = ({ href, children }) => (
+  <a href={href} target="_blank" rel="noopener noreferrer" title={href}
+    className="inline-flex max-w-full items-center gap-1 text-accent hover:underline">
+    <span className="min-w-0 truncate">{children}</span>
+    <LinkExternalIcon size={12} className="shrink-0" />
+  </a>
+);
+
 const MigrationDetails: React.FC = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [confirming, setConfirming] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
   const { data, loading, error } = useQuery(GET_MIGRATION, {
     variables: { id },
-    onError: (error) => {
-      logger.error('Failed to fetch migration details', { error: error.message });
-    }
+    onError: (e) => logger.error('Failed to fetch migration details', { error: e.message }),
   });
 
-  const [deleteMigration] = useMutation(DELETE_MIGRATION, {
-    onCompleted: () => {
-      logger.info('Migration deleted successfully');
-      navigate('/');
+  const [deleteMigration, { loading: deleting }] = useMutation(DELETE_MIGRATION, {
+    onCompleted: () => navigate('/'),
+    onError: (e) => {
+      logger.error('Failed to delete migration', { error: e.message });
+      setDeleteError(e.message);
     },
-    onError: (error) => {
-      logger.error('Failed to delete migration', { error: error.message });
-    }
   });
 
   const migration: Migration | undefined = data?.migration;
+  const back = { label: 'Migrations', to: '/' };
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="text-gray-600 dark:text-gray-300">Loading migration details...</div>
-      </div>
+      <>
+        <PageHeader title="Loading…" breadcrumb={back} />
+        <div className="grid gap-6 lg:grid-cols-3">
+          <div className="card space-y-4 p-5 lg:col-span-2">
+            <Skeleton className="h-5 w-1/3" /><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-1/2" />
+          </div>
+          <div className="card space-y-4 p-5"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-1/2" /></div>
+        </div>
+      </>
     );
   }
 
   if (error) {
     return (
-      <div className="bg-red-50 dark:bg-red-900 p-4 rounded-lg">
-        <h1 className="text-xl font-semibold text-red-800 dark:text-red-200 mb-2">Error Loading Migration</h1>
-        <p className="text-red-600 dark:text-red-300">{error.message}</p>
-        <Link to="/" className="mt-4 inline-block text-red-600 dark:text-red-300 hover:underline">
-          Return to Dashboard
-        </Link>
-      </div>
+      <>
+        <PageHeader title="Migration" breadcrumb={back} />
+        <Alert title="Couldn't load this migration">{error.message}</Alert>
+      </>
     );
   }
 
   if (!migration) {
     return (
-      <div className="bg-yellow-50 dark:bg-yellow-900 p-4 rounded-lg">
-        <h1 className="text-xl font-semibold text-yellow-800 dark:text-yellow-200 mb-2">Migration Not Found</h1>
-        <p className="text-yellow-600 dark:text-yellow-300">The requested migration could not be found.</p>
-        <Link to="/" className="mt-4 inline-block text-yellow-600 dark:text-yellow-300 hover:underline">
-          Return to Dashboard
-        </Link>
-      </div>
+      <>
+        <PageHeader title="Migration not found" breadcrumb={back} />
+        <div className="card">
+          <EmptyState icon={<RepoIcon size={24} />} title="This migration doesn't exist"
+            description="It may have been deleted from the local database." />
+        </div>
+      </>
     );
   }
 
-  const formattedDate = new Date(migration.createdAt).toLocaleString('en-US', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    timeZoneName: 'short'
-  });
-
   const repoUrl = `https://github.com/${migration.organizationName}/${migration.repositoryName}`;
-
-  const handleDelete = () => {
-    if (window.confirm('Are you sure you want to delete this migration from the local database? This action cannot be undone.')) {
-      deleteMigration({
-        variables: { id: migration.id }
-      });
-    }
-  };
+  const failed = migration.state === MigrationState.FAILED || migration.state === MigrationState.FAILED_VALIDATION;
+  const succeeded = migration.state === MigrationState.SUCCEEDED;
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
-          Migration Details
-        </h1>
-        <div className="flex space-x-4">
-          <button
-            onClick={handleDelete}
-            className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
-            type="button"
-          >
-            Delete Migration
-          </button>
-          <Link
-            to="/"
-            className="px-4 py-2 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
-          >
-            Back to Dashboard
-          </Link>
-        </div>
-      </div>
+    <>
+      <PageHeader
+        breadcrumb={back}
+        title={migration.repositoryName}
+        description={
+          <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+            <MigrationStatusBadge status={migration.state} size="md" />
+            <span className="inline-flex items-center gap-1"><OrganizationIcon size={14} /> {migration.organizationName}</span>
+            <span title={formatDateTime(migration.createdAt)}>Started {formatRelative(migration.createdAt)}</span>
+          </span>
+        }
+        actions={
+          <>
+            {succeeded && (
+              <a href={repoUrl} target="_blank" rel="noopener noreferrer" className="btn-secondary">
+                <LinkExternalIcon size={16} /> Open on GitHub
+              </a>
+            )}
+            {migration.migrationLogUrl && (
+              <a href={migration.migrationLogUrl} target="_blank" rel="noopener noreferrer" className="btn-secondary">
+                <FileIcon size={16} /> Migration log
+              </a>
+            )}
+            <button type="button" className="btn-danger" onClick={() => setConfirming(true)}>
+              <TrashIcon size={16} /> Delete
+            </button>
+          </>
+        }
+      />
 
-      <div className="bg-white dark:bg-gray-800 shadow-card rounded-lg">
-        <div className="p-6">
-          {/* Header Information */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between mb-6">
-            <div>
-              <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-2">
-                {migration.repositoryName}
-              </h2>
-              <div className="space-y-1">
-                <p className="text-gray-600 dark:text-gray-300">
-                  Organization: {migration.organizationName}
-                </p>
-                <p className="text-gray-600 dark:text-gray-300">
-                  Enterprise: {migration.enterpriseName}
-                </p>
-                {migration.targetOrganizationName && (
-                  <p className="text-gray-600 dark:text-gray-300">
-                    Target Organization: {migration.targetOrganizationName}
-                  </p>
-                )}
-              </div>
-            </div>
-            <div className="mt-4 md:mt-0">
-              <MigrationStatusBadge status={migration.state} />
-            </div>
+      {confirming && (
+        <div className="mb-6 rounded-xl border border-danger/40 bg-danger/5 p-4" role="alertdialog" aria-labelledby="del-title">
+          <p id="del-title" className="text-sm font-semibold text-fg">Delete this migration from MARS?</p>
+          <p className="mt-1 text-sm text-muted">
+            This removes it from the local database only. Nothing changes on GitHub, and the next sync of{' '}
+            <span className="font-medium text-fg">{migration.organizationName}</span> will add it back.
+          </p>
+          {deleteError && <div className="mt-3"><Alert>{deleteError}</Alert></div>}
+          <div className="mt-3 flex gap-2">
+            <button type="button" className="btn bg-danger text-white hover:bg-danger/90" disabled={deleting}
+              onClick={() => deleteMigration({ variables: { id: migration.id } })}>
+              {deleting ? 'Deleting…' : 'Delete migration'}
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => setConfirming(false)}>Cancel</button>
           </div>
-
-          {/* Migration Details Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Left Column - Core Details */}
-            <div className="space-y-4">
-              <div className="bg-gray-50 dark:bg-gray-700/50 p-4 rounded-lg">
-                <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-4">Core Information</h3>
-                <div className="space-y-3">
-                  <div>
-                    <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400">GitHub ID</h4>
-                    <p className="mt-1 text-sm text-gray-900 dark:text-white font-mono">{migration.githubId}</p>
-                  </div>
-                  {migration.databaseId && (
-                    <div>
-                      <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400">Database ID</h4>
-                      <p className="mt-1 text-sm text-gray-900 dark:text-white font-mono">{migration.databaseId}</p>
-                    </div>
-                  )}
-                  <div>
-                    <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400">Created At</h4>
-                    <p className="mt-1 text-sm text-gray-900 dark:text-white">{formattedDate}</p>
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400 flex items-center">
-                      <Tooltip 
-                        text="The duration is not a value directly reported by the migration process. Instead, it is estimated based on the time difference between when the migration was created and when the sync process last detected the status change for example, from In-Progress to Completed. Reducing the sync interval provides a more accurate duration estimate"
-                        position="right"
-                        width={350}
-                      >
-                        <span className="flex items-center cursor-help">
-                          Duration
-                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 ml-1 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                          </svg>
-                        </span>
-                      </Tooltip>
-                    </h4>
-                    <p className="mt-1 text-sm text-gray-900 dark:text-white">
-                      {migration.duration ? `${Math.round(migration.duration / 1000 / 60)} minutes` : 'Not completed'}
-                    </p>
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400">Warnings</h4>
-                    <p className="mt-1 text-sm text-gray-900 dark:text-white">
-                      {migration.warningsCount || 0} {migration.warningsCount === 1 ? 'warning' : 'warnings'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Column - URLs and Source Info */}
-            <div className="space-y-4">
-              <div className="bg-gray-50 dark:bg-gray-700/50 p-4 rounded-lg">
-                <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-4">Repository Information</h3>
-                <div className="space-y-3">
-                  <div>
-                    <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400">Repository URL</h4>
-                    <a
-                      href={repoUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-1 text-sm text-primary-600 hover:text-primary-800 dark:text-primary-400 dark:hover:text-primary-300 block break-all"
-                    >
-                      {repoUrl}
-                    </a>
-                  </div>
-
-                  {migration.sourceUrl && (
-                    <div>
-                      <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400">Source URL</h4>
-                      <a
-                        href={migration.sourceUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-1 text-sm text-primary-600 hover:text-primary-800 dark:text-primary-400 dark:hover:text-primary-300 block break-all"
-                      >
-                        {migration.sourceUrl}
-                      </a>
-                    </div>
-                  )}
-
-                  {migration.migrationLogUrl && (
-                    <div>
-                      <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400">Migration Log URL</h4>
-                      <a
-                        href={migration.migrationLogUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-1 text-sm text-primary-600 hover:text-primary-800 dark:text-primary-400 dark:hover:text-primary-300 block break-all"
-                      >
-                        View Migration Logs
-                      </a>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Migration Source Details */}
-              {migration.migrationSource && (
-                <div className="bg-gray-50 dark:bg-gray-700/50 p-4 rounded-lg">
-                  <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-4">Migration Source</h3>
-                  <div className="space-y-3">
-                    <div>
-                      <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400">Source Name</h4>
-                      <p className="mt-1 text-sm text-gray-900 dark:text-white">{migration.migrationSource.name}</p>
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400">Source Type</h4>
-                      <p className="mt-1 text-sm text-gray-900 dark:text-white">{migration.migrationSource.type}</p>
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400">Source URL</h4>
-                      <a
-                        href={migration.migrationSource.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-1 text-sm text-primary-600 hover:text-primary-800 dark:text-primary-400 dark:hover:text-primary-300 block break-all"
-                      >
-                        {migration.migrationSource.url}
-                      </a>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Failure Reason (if any) */}
-          {migration.failureReason && (
-            <div className="mt-6 p-4 bg-red-50 dark:bg-red-900/30 rounded-lg">
-              <h3 className="text-sm font-medium text-red-800 dark:text-red-200">Failure Reason</h3>
-              <p className="mt-1 text-sm text-red-600 dark:text-red-300">{migration.failureReason}</p>
-            </div>
-          )}
         </div>
+      )}
+
+      {failed && (
+        <div className="mb-6 rounded-xl border border-danger/30 bg-danger/5 p-4">
+          <p className="flex items-center gap-2 text-sm font-semibold text-danger"><XCircleIcon size={16} /> Failure reason</p>
+          <pre className="mt-2 whitespace-pre-wrap break-words font-mono text-[13px] text-fg">{migration.failureReason || 'GitHub did not report a reason.'}</pre>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3 [&>*]:min-w-0">
+        <div className="space-y-6 lg:col-span-2">
+          {/* Source -> destination */}
+          <Card title="Route">
+            <div className="grid items-center gap-4 sm:grid-cols-[1fr_auto_1fr]">
+              <div className="min-w-0 rounded-lg border border-line bg-subtle p-4">
+                <p className="label">Source</p>
+                <p className="mt-1 truncate text-sm font-medium">{migration.migrationSource?.name || formatSourceType(migration.migrationSource?.type)}</p>
+                {migration.sourceUrl && <div className="mt-1 text-xs"><ExternalLink href={migration.sourceUrl}>{migration.sourceUrl.replace(/^https?:\/\//, '')}</ExternalLink></div>}
+              </div>
+              <div className="hidden justify-center text-muted sm:flex"><ArrowRightIcon size={20} /></div>
+              <div className="min-w-0 rounded-lg border border-line bg-subtle p-4">
+                <p className="label">Destination</p>
+                <p className="mt-1 truncate text-sm font-medium">{migration.targetOrganizationName || migration.organizationName}/{migration.repositoryName}</p>
+                <div className="mt-1 text-xs">
+                  {succeeded ? <ExternalLink href={repoUrl}>{repoUrl.replace(/^https:\/\//, '')}</ExternalLink>
+                    : <span className="text-muted">Available once the migration succeeds</span>}
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          <Card title="Details">
+            <dl className="grid gap-5 sm:grid-cols-2">
+              <Field label="Started">{formatDateTime(migration.createdAt)}</Field>
+              <Field label={<span title="Estimated from sync timing; GitHub doesn't report a finish time.">Duration (estimated)</span>}>
+                {succeeded ? formatDuration(migration.duration) : <span className="text-muted">Not finished</span>}
+              </Field>
+              <Field label="Warnings">
+                {migration.warningsCount ? (
+                  <span className="inline-flex items-center gap-1 text-warning"><AlertIcon size={14} />{migration.warningsCount} warning{migration.warningsCount === 1 ? '' : 's'}</span>
+                ) : 'None'}
+              </Field>
+              <Field label="Enterprise">{migration.enterpriseName}</Field>
+            </dl>
+            {migration.warningsCount > 0 && (
+              <p className="mt-4 text-xs text-muted">
+                Warnings are listed in the migration log{migration.migrationLogUrl ? '' : ' (GitHub keeps it for 24 hours after the migration finishes)'} and in the
+                “Migration Log” issue GitHub opens in the destination repository.
+              </p>
+            )}
+          </Card>
+        </div>
+
+        <Card title="Identifiers">
+          <dl className="space-y-4">
+            <Field label="GitHub migration ID" mono>
+              <span className="inline-flex items-start">{migration.githubId}<CopyButton value={migration.githubId} label="GitHub ID" /></span>
+            </Field>
+            {migration.databaseId && (
+              <Field label="Database ID" mono>
+                <span className="inline-flex items-start">{migration.databaseId}<CopyButton value={migration.databaseId} label="database ID" /></span>
+              </Field>
+            )}
+            {migration.migrationSource && (
+              <>
+                <Field label="Source type">{formatSourceType(migration.migrationSource.type)}</Field>
+                <Field label="Source ID" mono>{migration.migrationSource.id}</Field>
+              </>
+            )}
+          </dl>
+        </Card>
       </div>
-    </div>
+    </>
   );
 };
 

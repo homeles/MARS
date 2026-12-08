@@ -2,39 +2,58 @@ import React from 'react';
 
 interface StatsCardProps {
   title: string;
-  value: number | string;
+  value: React.ReactNode;
+  /** Small line under the value: context, not fake trends. */
+  hint?: React.ReactNode;
   icon?: React.ReactNode;
-  trend?: {
-    value: number;
-    isPositive: boolean;
-  };
+  /** Colored accent stripe + icon tint. */
+  tone?: 'accent' | 'success' | 'danger' | 'info' | 'queued' | 'neutral';
+  /** Makes the whole card a button (e.g. to filter the table). */
+  onClick?: () => void;
+  active?: boolean;
+  loading?: boolean;
 }
 
-const StatsCard: React.FC<StatsCardProps> = ({ title, value, icon, trend }) => {
+const toneClasses = {
+  accent: 'text-accent bg-accent/10',
+  success: 'text-success bg-success/10',
+  danger: 'text-danger bg-danger/10',
+  info: 'text-info bg-info/10',
+  queued: 'text-queued bg-queued/10',
+  neutral: 'text-muted bg-muted/10',
+} as const;
+
+const ringClasses = {
+  accent: 'ring-accent/50',
+  success: 'ring-success/50',
+  danger: 'ring-danger/50',
+  info: 'ring-info/50',
+  queued: 'ring-queued/50',
+  neutral: 'ring-muted/50',
+} as const;
+
+const StatsCard: React.FC<StatsCardProps> = ({ title, value, hint, icon, tone = 'neutral', onClick, active, loading }) => {
+  const Tag = onClick ? 'button' : 'div';
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow-card p-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-sm font-medium text-gray-700 dark:text-gray-300">{title}</p>
-          <p className="mt-1 text-3xl font-semibold text-gray-900 dark:text-gray-100">{value}</p>
-          {trend && (
-            <p className={`mt-2 flex items-center text-sm ${
-              trend.isPositive ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'
-            }`}>
-              <span className="mr-1">
-                {trend.isPositive ? '↑' : '↓'} {Math.abs(trend.value)}%
-              </span>
-              <span className="text-gray-600 dark:text-gray-300">from last week</span>
-            </p>
-          )}
-        </div>
-        {icon && (
-          <div className="p-3 bg-primary-100 dark:bg-primary-800 rounded-full text-primary-600 dark:text-primary-200">
-            {icon}
-          </div>
+    <Tag
+      type={onClick ? 'button' : undefined}
+      onClick={onClick}
+      aria-pressed={onClick ? !!active : undefined}
+      className={`card group flex w-full items-start justify-between gap-3 p-4 text-left transition ${
+        onClick ? 'cursor-pointer hover:border-muted/60' : ''
+      } ${active ? `ring-2 ${ringClasses[tone]}` : ''}`}
+    >
+      <div className="min-w-0">
+        <p className="truncate text-xs font-medium text-muted">{title}</p>
+        {loading ? (
+          <div className="skeleton mt-2 h-7 w-16" />
+        ) : (
+          <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-fg">{value}</p>
         )}
+        {hint && <p className="mt-1 truncate text-xs text-muted">{hint}</p>}
       </div>
-    </div>
+      {icon && <div className={`shrink-0 rounded-lg p-2 ${toneClasses[tone]}`}>{icon}</div>}
+    </Tag>
   );
 };
 

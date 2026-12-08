@@ -1,4 +1,5 @@
 import React from 'react';
+import { CheckCircleIcon, XCircleIcon, SyncIcon, AlertIcon } from '@primer/octicons-react';
 
 interface SyncProgressProps {
   organizationName: string;
@@ -9,25 +10,20 @@ interface SyncProgressProps {
   error?: string;
   estimatedTimeRemainingMs?: number;
   elapsedTimeMs?: number;
-  processingRate?: number; // migrations per second
+  processingRate?: number;
 }
 
 const formatTime = (ms: number): string => {
-  if (ms < 0) return '00:00';
-  
-  const seconds = Math.floor((ms / 1000) % 60);
-  const minutes = Math.floor((ms / (1000 * 60)) % 60);
-  const hours = Math.floor(ms / (1000 * 60 * 60));
-  
-  if (hours > 0) {
-    return `${hours}h ${minutes}m ${seconds}s`;
-  } else if (minutes > 0) {
-    return `${minutes}m ${seconds}s`;
-  } else {
-    return `${seconds}s`;
-  }
+  if (ms < 0) return '0s';
+  const s = Math.floor((ms / 1000) % 60);
+  const m = Math.floor((ms / 60_000) % 60);
+  const h = Math.floor(ms / 3_600_000);
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
 };
 
+/** One row per organization while a sync runs. */
 const SyncProgress: React.FC<SyncProgressProps> = ({
   organizationName,
   totalPages,
@@ -37,96 +33,33 @@ const SyncProgress: React.FC<SyncProgressProps> = ({
   error,
   estimatedTimeRemainingMs,
   elapsedTimeMs,
-  processingRate
 }) => {
-  // Calculate percentage complete - handle edge cases better
-  const percentComplete = (totalPages > 0 && currentPage > 0)
-    ? Math.min(Math.round((currentPage / totalPages) * 100), 100) 
-    : (isCompleted ? 100 : 0);
-  
-  // Status text color based on state
-  const statusTextColor = error 
-    ? 'text-red-500 dark:text-red-400' 
-    : isCompleted 
-      ? 'text-green-500 dark:text-green-400'
-      : 'text-blue-500 dark:text-blue-400';
-  
-  // Progress bar color based on state
-  const progressBarColor = error 
-    ? 'bg-red-500 dark:bg-red-600' 
-    : isCompleted 
-      ? 'bg-green-500 dark:bg-green-600'
-      : 'bg-blue-500 dark:bg-blue-600';
-  
-  // Determine the width of the progress bar
-  const progressBarWidth = isCompleted ? '100%' : `${percentComplete}%`;
+  const pct = isCompleted ? 100 : totalPages > 0 && currentPage > 0 ? Math.min(Math.round((currentPage / totalPages) * 100), 100) : 0;
+  const state = error ? 'error' : isCompleted ? 'done' : 'running';
+  const bar = { error: 'bg-danger', done: 'bg-success', running: 'bg-accent' }[state];
 
   return (
-    <div className="mb-4 p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg shadow">
-      <div className="flex justify-between items-center mb-2">
-        <div className="flex items-center">
-          <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-            {organizationName}
-          </span>
-          {(!isCompleted && !error) && (
-            <span className="ml-2 flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-2 w-2 rounded-full bg-blue-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
-            </span>
-          )}
-        </div>
-        <span className={`text-xs font-semibold ${statusTextColor}`}>
-          {isCompleted ? 'Completed' : error ? 'Error' : 'In Progress'}
+    <div className="py-3">
+      <div className="flex items-center justify-between gap-3 text-sm">
+        <span className="flex min-w-0 items-center gap-2 font-medium">
+          {state === 'done' && <CheckCircleIcon size={16} className="shrink-0 text-success" />}
+          {state === 'error' && <XCircleIcon size={16} className="shrink-0 text-danger" />}
+          {state === 'running' && <SyncIcon size={16} className="shrink-0 animate-spin text-accent" />}
+          <span className="truncate">{organizationName}</span>
+        </span>
+        <span className="shrink-0 text-xs tabular-nums text-muted">
+          {migrationsCount.toLocaleString()} migration{migrationsCount === 1 ? '' : 's'}
+          {totalPages > 0 && ` · page ${currentPage}/${totalPages}`}
+          {elapsedTimeMs !== undefined && ` · ${formatTime(elapsedTimeMs)}`}
+          {state === 'running' && estimatedTimeRemainingMs !== undefined && ` · ~${formatTime(estimatedTimeRemainingMs)} left`}
         </span>
       </div>
-      
-      {/* Progress Bar */}
-      <div className="relative w-full h-4 bg-gray-200 dark:bg-gray-800 rounded overflow-hidden">
-        <div 
-          className={`absolute left-0 top-0 h-full ${progressBarColor} transition-width duration-500 ease-in-out`}
-          style={{ width: progressBarWidth }}
-        ></div>
-        
-        <div className="absolute inset-0 flex items-center justify-center">
-          <span className="text-xs font-semibold text-gray-800 dark:text-white z-10">
-            {percentComplete}%
-          </span>
-        </div>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line/60" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
+        aria-label={`${organizationName} sync progress`}>
+        <div className={`h-full rounded-full transition-[width] duration-500 ${bar}`} style={{ width: `${state === 'running' && pct === 0 ? 4 : pct}%` }} />
       </div>
-      
-      {/* Status Details */}
-      <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-gray-600 dark:text-gray-400">
-        <div>
-          <span className="font-medium">Pages:</span> {currentPage}{totalPages ? `/${totalPages}` : ''}
-        </div>
-        <div>
-          <span className="font-medium">Migrations:</span> {migrationsCount}
-        </div>
-        
-        {processingRate !== undefined && (
-          <div>
-            <span className="font-medium">Rate:</span> {processingRate.toFixed(1)}/sec
-          </div>
-        )}
-        
-        {elapsedTimeMs !== undefined && (
-          <div>
-            <span className="font-medium">Elapsed:</span> {formatTime(elapsedTimeMs)}
-          </div>
-        )}
-        
-        {estimatedTimeRemainingMs !== undefined && !isCompleted && !error && (
-          <div className="col-span-2">
-            <span className="font-medium">Est. remaining:</span> {formatTime(estimatedTimeRemainingMs)}
-          </div>
-        )}
-      </div>
-      
-      {/* Error Message */}
       {error && (
-        <div className="mt-2 p-2 bg-red-100 dark:bg-red-900/30 rounded text-xs text-red-600 dark:text-red-300 font-medium">
-          Error: {error}
-        </div>
+        <p className="mt-2 flex items-start gap-1.5 text-xs text-danger"><AlertIcon size={14} className="mt-px shrink-0" />{error}</p>
       )}
     </div>
   );
