@@ -66,7 +66,7 @@ const CopyButton: React.FC<{ value: string; label: string }> = ({ value, label }
           /* clipboard unavailable over plain HTTP on some browsers */
         }
       }}
-      className="ml-1 inline-flex rounded p-1 text-muted hover:bg-subtle hover:text-fg"
+      className="-mt-0.5 inline-flex shrink-0 rounded p-1 text-muted hover:bg-subtle hover:text-fg"
       aria-label={`Copy ${label}`}
       title={copied ? 'Copied' : `Copy ${label}`}
     >
@@ -247,17 +247,17 @@ const MigrationDetails: React.FC = () => {
         <Card title="Identifiers">
           <dl className="space-y-4">
             <Field label="GitHub migration ID" mono>
-              <span className="inline-flex items-start">{migration.githubId}<CopyButton value={migration.githubId} label="GitHub ID" /></span>
+              <span className="flex items-start gap-1"><span className="min-w-0 break-all">{migration.githubId}</span><CopyButton value={migration.githubId} label="GitHub ID" /></span>
             </Field>
             {migration.databaseId && (
               <Field label="Database ID" mono>
-                <span className="inline-flex items-start">{migration.databaseId}<CopyButton value={migration.databaseId} label="database ID" /></span>
+                <span className="flex items-start gap-1"><span className="min-w-0 break-all">{migration.databaseId}</span><CopyButton value={migration.databaseId} label="database ID" /></span>
               </Field>
             )}
             {migration.migrationSource && (
               <>
                 <Field label="Source type">{formatSourceType(migration.migrationSource.type)}</Field>
-                <Field label="Source ID" mono>{migration.migrationSource.id}</Field>
+                <Field label="Source ID" mono><span className="break-all">{migration.migrationSource.id}</span></Field>
               </>
             )}
           </dl>
