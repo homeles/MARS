@@ -6,6 +6,7 @@ import MigrationStatusBadge from '../components/MigrationStatusBadge';
 import Tooltip from '../components/Tooltip';
 import { MigrationState, Migration } from '../types';
 import { logger } from '../utils/logger';
+import { API_BASE_URL } from '../utils/apiConfig';
 import debounce from 'lodash.debounce';
 import axios from 'axios';
 
@@ -149,8 +150,7 @@ export const Dashboard: React.FC = () => {
       setIsExporting(true);
       logger.info('Starting CSV export...');
       
-      const apiBaseUrl = process.env.REACT_APP_API_BASE_URL || 'http://localhost:4000';
-      const response = await axios.get(`${apiBaseUrl}/api/migrations/export/csv`, {
+      const response = await axios.get(`${API_BASE_URL}/api/migrations/export/csv`, {
         responseType: 'blob', // Important for handling binary data
       });
 
