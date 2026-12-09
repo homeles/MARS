@@ -2,13 +2,16 @@ interface LogData {
   [key: string]: any;
 }
 
+/**
+ * Console logger for the client.
+ *
+ * It used to also POST every entry to `http://localhost:4000/log` in
+ * development, but the server has never had a `/log` route, so each call was a
+ * failed request (and, from any machine other than the server, a request to the
+ * browser's own localhost). Logs now stay in the browser console.
+ */
 class Logger {
   private static instance: Logger;
-  private serverEndpoint: string;
-
-  private constructor() {
-    this.serverEndpoint = 'http://localhost:4000/log';
-  }
 
   static getInstance(): Logger {
     if (!Logger.instance) {
@@ -17,46 +20,19 @@ class Logger {
     return Logger.instance;
   }
 
-  private async sendToServer(level: string, message: string, data?: LogData) {
-    if (import.meta.env.PROD) return; // Don't send logs to server in production
-    
-    try {
-      await fetch(this.serverEndpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          timestamp: new Date().toISOString(),
-          level,
-          message,
-          data,
-        }),
-      });
-    } catch (error) {
-      // Silently fail in production
-      if (import.meta.env.DEV) {
-        console.error('Failed to send log to server:', error);
-      }
-    }
-  }
-
   info(message: string, data?: LogData) {
     if (!import.meta.env.PROD) {
-      console.info(`[INFO] ${message}`);
+      console.info(`[INFO] ${message}`, ...(data ? [data] : []));
     }
-    this.sendToServer('info', message, data);
   }
 
   error(message: string, data?: LogData) {
-    console.error(`[ERROR] ${message}`);
-    this.sendToServer('error', message, data);
+    console.error(`[ERROR] ${message}`, ...(data ? [data] : []));
   }
 
   debug(message: string, data?: LogData) {
     if (import.meta.env.DEV) {
-      console.debug(`[DEBUG] ${message}`);
-      this.sendToServer('debug', message, data);
+      console.debug(`[DEBUG] ${message}`, ...(data ? [data] : []));
     }
   }
 }

@@ -125,6 +125,16 @@ Open your browser and navigate to http://localhost:3000
 
 ## Configuration
 
+### Accessing the UI from another machine
+
+The client calls the API on its own origin (`/graphql`, `/api`), and the Vite dev
+server forwards those paths to the API server (`VITE_PROXY_TARGET`, set to
+`http://server:4000` in `docker-compose.yml`). The UI therefore works from any
+machine that can reach the UI port, e.g. `http://<host-lan-ip>:3001`.
+
+To point the UI at an API on a different origin instead, set `VITE_API_URL`
+(for example `http://mars.lan:4000`) for the client.
+
 ### Backend Configuration
 
 Edit the `.env` file in the server directory to modify:
