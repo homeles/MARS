@@ -130,9 +130,33 @@ const GET_CRON_CONFIG = gql`
       enabled
       lastRun
       nextRun
+      watchEnabled
+      watchIntervalSeconds
+      trackedOrganizations
     }
   }
 `;
+
+const UPDATE_WATCHER = gql`
+  mutation UpdateWatcherConfig($enterpriseName: String!, $enabled: Boolean!, $intervalSeconds: Int) {
+    updateWatcherConfig(enterpriseName: $enterpriseName, enabled: $enabled, intervalSeconds: $intervalSeconds) {
+      enabled
+      intervalSeconds
+    }
+  }
+`;
+
+const SET_TRACKED_ORGS = gql`
+  mutation SetTrackedOrganizations($enterpriseName: String!, $organizations: [String!]!) {
+    setTrackedOrganizations(enterpriseName: $enterpriseName, organizations: $organizations)
+  }
+`;
+
+const WATCH_INTERVALS: Array<{ label: string; seconds: number }> = [
+  { label: '30 s', seconds: 30 },
+  { label: '1 min', seconds: 60 },
+  { label: '5 min', seconds: 300 },
+];
 
 const UPDATE_CRON_CONFIG = gql`
   mutation UpdateCronConfig($enterpriseName: String!, $schedule: String!, $enabled: Boolean!) {
@@ -153,10 +177,10 @@ interface AccessStatus {
 }
 
 const CRON_PRESETS: Array<{ label: string; expr: string }> = [
-  { label: 'Every hour', expr: '0 * * * *' },
-  { label: 'Every 6 hours', expr: '0 */6 * * *' },
   { label: 'Daily at midnight', expr: '0 0 * * *' },
+  { label: 'Every 6 hours', expr: '0 */6 * * *' },
   { label: 'Weekdays at 8:00', expr: '0 8 * * 1-5' },
+  { label: 'Every hour', expr: '0 * * * *' },
 ];
 
 interface LogData {
@@ -191,6 +215,10 @@ export const Settings: React.FC = () => {
   const [cronSchedule, setCronSchedule] = useState<string>('0 0 * * *'); // Default to daily at midnight
   const [cronEnabled, setCronEnabled] = useState<boolean>(false);
 
+  const [watchEnabled, setWatchEnabled] = useState<boolean>(true);
+  const [watchInterval, setWatchInterval] = useState<number>(60);
+  const [updateWatcher, { loading: updatingWatcher }] = useMutation(UPDATE_WATCHER, { onCompleted: () => refetchCronConfig() });
+  const [setTrackedOrgs] = useMutation(SET_TRACKED_ORGS);
   const [syncMigrations] = useMutation(SYNC_MIGRATIONS);
   const [checkOrgAccessMutation] = useMutation(CHECK_ORG_ACCESS);
   const [updateCronConfig, { loading: updatingCron }] = useMutation(UPDATE_CRON_CONFIG, {
@@ -213,6 +241,8 @@ export const Settings: React.FC = () => {
       if (data?.cronConfig) {
         setCronSchedule(data.cronConfig.schedule);
         setCronEnabled(data.cronConfig.enabled);
+        setWatchEnabled(data.cronConfig.watchEnabled !== false);
+        setWatchInterval(data.cronConfig.watchIntervalSeconds || 60);
       }
     }
   });
@@ -275,6 +305,24 @@ export const Settings: React.FC = () => {
     }
   }, [syncHistoriesData, selectedOrgs.length]);
 
+  // The server's tracked list drives the scheduled sync and the watcher, so keep it in step with the checkboxes.
+  const trackedFromServer: string[] | undefined = cronConfigData?.cronConfig?.trackedOrganizations;
+  const selectionTouched = React.useRef(false);
+  useEffect(() => {
+    if (!selectionTouched.current || !selectedEnterprise) return;
+    const t = setTimeout(() => {
+      setTrackedOrgs({ variables: { enterpriseName: selectedEnterprise, organizations: selectedOrgs } }).catch((e) =>
+        logger.error('Failed to save tracked organizations', { error: e instanceof Error ? e.message : String(e) }));
+    }, 600);
+    return () => clearTimeout(t);
+  }, [selectedOrgs, selectedEnterprise, setTrackedOrgs]);
+  // First visit on this browser: start from the server's list.
+  useEffect(() => {
+    if (!selectionTouched.current && trackedFromServer?.length && selectedOrgs.length === 0) {
+      setSelectedOrgs(trackedFromServer);
+    }
+  }, [trackedFromServer, selectedOrgs.length]);
+
   const listedOrgs: string[] = organizationsData?.enterprise?.organizations?.nodes?.map((node: { login: string }) => node.login) || [];
 
   const { data: accessData, refetch: refetchAccess } = useQuery(GET_ORG_ACCESS_STATUS, {
@@ -319,6 +367,7 @@ export const Settings: React.FC = () => {
   );
 
   const handleOrgSelection = (orgLogin: string, checked: boolean) => {
+    selectionTouched.current = true;
     let newSelectedOrgs: string[];
     if (checked) {
       newSelectedOrgs = [...selectedOrgs, orgLogin];
@@ -336,6 +385,7 @@ export const Settings: React.FC = () => {
   };
 
   const toggleAllOrgs = (checked: boolean) => {
+    selectionTouched.current = true;
     let newSelectedOrgs: string[];
     if (checked) {
       newSelectedOrgs = accessStatuses
@@ -442,15 +492,18 @@ export const Settings: React.FC = () => {
 
   const handleCronUpdate = async () => {
     try {
-      await updateCronConfig({
-        variables: {
-          enterpriseName: selectedEnterprise,
-          schedule: cronSchedule,
-          enabled: cronEnabled
-        }
-      });
+      await Promise.all([
+        updateCronConfig({
+          variables: {
+            enterpriseName: selectedEnterprise,
+            schedule: cronSchedule,
+            enabled: cronEnabled
+          }
+        }),
+        updateWatcher({ variables: { enterpriseName: selectedEnterprise, enabled: watchEnabled, intervalSeconds: watchInterval } }),
+      ]);
     } catch (error) {
-      console.error('Error updating cron config:', error);
+      console.error('Error updating sync settings:', error);
     }
   };
 
@@ -628,44 +681,82 @@ export const Settings: React.FC = () => {
           </Card>
 
           <Card
-            title="Automatic sync"
-            description={cron?.enabled
-              ? <>Enabled · next run {cron.nextRun ? <span title={formatDateTime(cron.nextRun)}>{formatRelative(cron.nextRun)}</span> : 'not scheduled'}</>
-              : 'Off. Syncs run only when you start them.'}
+            title="Keeping data current"
+            description="Two jobs keep MARS in step with GitHub. GitHub has no webhook for migrations, so both poll."
             actions={
-              <button type="button" onClick={handleCronUpdate} disabled={!selectedEnterprise || updatingCron} className="btn-primary">
-                {updatingCron ? 'Saving…' : 'Save'}
+              <button type="button" onClick={handleCronUpdate} disabled={!selectedEnterprise || updatingCron || updatingWatcher} className="btn-primary">
+                {updatingCron || updatingWatcher ? 'Saving…' : 'Save'}
               </button>
             }
           >
-            <div className="space-y-4">
-              <label className="flex items-start gap-3">
-                <input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-line text-accent focus:ring-accent/40"
-                  checked={cronEnabled} onChange={(e) => setCronEnabled(e.target.checked)} />
-                <span>
-                  <span className="text-sm font-medium">Sync on a schedule</span>
-                  <span className="block text-xs text-muted">Re-syncs the organizations from the last successful sync. Shorter intervals give more accurate durations.</span>
-                </span>
-              </label>
-              <div className={cronEnabled ? '' : 'pointer-events-none opacity-50'}>
-                <p className="label mb-2">Frequency</p>
-                <div className="flex flex-wrap gap-2">
-                  {CRON_PRESETS.map((p) => (
-                    <button key={p.expr} type="button" onClick={() => setCronSchedule(p.expr)}
-                      className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                        cronSchedule === p.expr ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted hover:text-fg'}`}>
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-3 flex items-center gap-2">
-                  <ClockIcon size={14} className="text-muted" />
-                  <input type="text" value={cronSchedule} onChange={(e) => setCronSchedule(e.target.value)}
-                    className="input w-44 font-mono" aria-label="Cron expression" placeholder="0 0 * * *" />
-                  <span className="text-xs text-muted">cron: minute hour day month weekday (server time)</span>
+            <div className="space-y-6">
+              <div className="space-y-3">
+                <label className="flex items-start gap-3">
+                  <input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-line text-accent focus:ring-accent/40"
+                    checked={watchEnabled} onChange={(e) => setWatchEnabled(e.target.checked)} />
+                  <span>
+                    <span className="text-sm font-medium">Live updates</span>
+                    <span className="block text-xs text-muted">
+                      While migrations are queued or running, checks them on GitHub and looks for new ones in the tracked organizations.
+                      When nothing is running, looks for new migrations every 5 minutes. Each check costs 1 API point per 100 migrations.
+                    </span>
+                  </span>
+                </label>
+                <div className={`pl-7 ${watchEnabled ? '' : 'pointer-events-none opacity-50'}`}>
+                  <p className="label mb-2">Check every</p>
+                  <div className="flex flex-wrap gap-2">
+                    {WATCH_INTERVALS.map((w) => (
+                      <button key={w.seconds} type="button" onClick={() => setWatchInterval(w.seconds)}
+                        className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                          watchInterval === w.seconds ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted hover:text-fg'}`}>
+                        {w.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
-              {cron?.lastRun && <p className="text-xs text-muted">Last scheduled run {formatRelative(cron.lastRun)}</p>}
+
+              <div className="space-y-3 border-t border-line pt-5">
+                <label className="flex items-start gap-3">
+                  <input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-line text-accent focus:ring-accent/40"
+                    checked={cronEnabled} onChange={(e) => setCronEnabled(e.target.checked)} />
+                  <span>
+                    <span className="text-sm font-medium">Full sync on a schedule</span>
+                    <span className="block text-xs text-muted">
+                      Re-reads the whole migration history of the tracked organizations, to catch anything live updates can't see (deleted migrations, corrections). Daily is enough when live updates are on.
+                    </span>
+                  </span>
+                </label>
+                <div className={`pl-7 ${cronEnabled ? '' : 'pointer-events-none opacity-50'}`}>
+                  <p className="label mb-2">Frequency</p>
+                  <div className="flex flex-wrap gap-2">
+                    {CRON_PRESETS.map((p) => (
+                      <button key={p.expr} type="button" onClick={() => setCronSchedule(p.expr)}
+                        className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                          cronSchedule === p.expr ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted hover:text-fg'}`}>
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <ClockIcon size={14} className="text-muted" />
+                    <input type="text" value={cronSchedule} onChange={(e) => setCronSchedule(e.target.value)}
+                      className="input w-44 font-mono" aria-label="Cron expression" placeholder="0 0 * * *" />
+                    <span className="text-xs text-muted">cron: minute hour day month weekday (server time)</span>
+                  </div>
+                  {cron?.enabled && (
+                    <p className="mt-2 text-xs text-muted">
+                      Next run {cron.nextRun ? <span title={formatDateTime(cron.nextRun)}>{formatRelative(cron.nextRun)}</span> : 'not scheduled'}
+                      {cron.lastRun && <> · last run {formatRelative(cron.lastRun)}</>}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <p className="border-t border-line pt-4 text-xs text-muted">
+                Both jobs track the organizations selected above
+                {cron?.trackedOrganizations?.length ? <> ({cron.trackedOrganizations.length} saved)</> : null}.
+              </p>
             </div>
           </Card>
 

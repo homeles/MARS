@@ -28,6 +28,8 @@ import { logger } from '../utils/logger';
 import { API_BASE_URL } from '../utils/apiConfig';
 import { formatDuration, formatRelative, formatDateTime, formatPercent, formatNumber } from '../utils/format';
 import { STATUS_GROUPS } from '../utils/status';
+import LiveStatus from '../components/LiveStatus';
+import { MigrationChange, useLiveMigrations } from '../utils/useLiveMigrations';
 
 const GET_ORGANIZATIONS = gql`
   query GetOrganizations($enterprise: String!) {
@@ -124,7 +126,7 @@ const writeFilters = (f: StoredFilters) => {
 };
 
 const DURATION_HINT =
-  'Estimated: time between the migration being created and a sync first seeing it succeed. GitHub does not report when a migration finished, so shorter sync intervals give more accurate values.';
+  'From the migration log when MARS has it. Otherwise estimated: the time between the migration being created and MARS first seeing it finished (checked every minute while it runs).';
 
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -141,6 +143,17 @@ export const Dashboard: React.FC = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const [recent, setRecent] = useState<{ changes: MigrationChange[]; created: number; at: string } | null>(null);
+
+  // Refetch when the watcher or a sync changes migrations, and say what changed.
+  useLiveMigrations((e) => {
+    if (e.changed.length || e.created) setRecent({ changes: e.changed, created: e.created, at: e.at });
+  });
+  useEffect(() => {
+    if (!recent) return;
+    const t = setTimeout(() => setRecent(null), 15_000);
+    return () => clearTimeout(t);
+  }, [recent]);
 
   // Persist every filter change.
   useEffect(() => {
@@ -319,12 +332,32 @@ export const Dashboard: React.FC = () => {
           )
         }
         actions={
-          <button type="button" onClick={exportToCSV} disabled={isExporting || stats.total === 0} className="btn-secondary" title="Download every migration as CSV">
-            {isExporting ? <SyncIcon size={16} className="animate-spin" /> : <DownloadIcon size={16} />}
-            {isExporting ? 'Exporting…' : 'Export CSV'}
-          </button>
+          <>
+            {import.meta.env.VITE_GITHUB_ENTERPRISE_NAME && <LiveStatus enterpriseName={import.meta.env.VITE_GITHUB_ENTERPRISE_NAME} />}
+            <button type="button" onClick={exportToCSV} disabled={isExporting || stats.total === 0} className="btn-secondary" title="Download every migration as CSV">
+              {isExporting ? <SyncIcon size={16} className="animate-spin" /> : <DownloadIcon size={16} />}
+              <span className="hidden sm:inline">{isExporting ? 'Exporting…' : 'Export CSV'}</span>
+            </button>
+          </>
         }
       />
+
+      {recent && (
+        <div className="mb-4 flex items-start justify-between gap-3 rounded-lg border border-info/30 bg-info/5 px-4 py-2.5 text-sm" role="status" data-testid="live-changes">
+          <p className="min-w-0 text-fg">
+            <span className="font-medium">Updated from GitHub: </span>
+            {recent.changes.slice(0, 3).map((c, i) => (
+              <React.Fragment key={c.id}>
+                {i > 0 && ', '}
+                <Link to={`/migrations/${c.id}`} className="font-medium text-accent hover:underline">{c.repositoryName}</Link>
+                {' '}{c.from ? <>{c.from.toLowerCase().replace(/_/g, ' ')} → </> : 'new, '}<span className="font-medium">{c.to.toLowerCase().replace(/_/g, ' ')}</span>
+              </React.Fragment>
+            ))}
+            {recent.changes.length > 3 && <> and {recent.changes.length - 3} more</>}
+          </p>
+          <button type="button" className="shrink-0 text-xs text-muted hover:text-fg" onClick={() => setRecent(null)} aria-label="Dismiss">Dismiss</button>
+        </div>
+      )}
 
       {exportError && <div className="mb-4"><Alert>{exportError}</Alert></div>}
 

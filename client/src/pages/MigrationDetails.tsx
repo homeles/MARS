@@ -17,6 +17,7 @@ import { PageHeader, Card, Field, Alert, Skeleton, EmptyState } from '../compone
 import MigrationLogCard, { GET_MIGRATION_LOG, MigrationLogData, formatSeconds } from '../components/MigrationLogCard';
 import { Migration, MigrationState } from '../types';
 import { logger } from '../utils/logger';
+import { useLiveMigrations } from '../utils/useLiveMigrations';
 import { formatDateTime, formatDuration, formatRelative, formatSourceType } from '../utils/format';
 
 const DELETE_MIGRATION = gql`
@@ -87,6 +88,7 @@ const MigrationDetails: React.FC = () => {
   const navigate = useNavigate();
   const [confirming, setConfirming] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  useLiveMigrations();
 
   const { data, loading, error } = useQuery(GET_MIGRATION, {
     variables: { id },
@@ -229,7 +231,7 @@ const MigrationDetails: React.FC = () => {
               {logRunTime !== undefined && logRunTime !== null ? (
                 <Field label={<span title="From the migration log's timestamps.">Duration</span>}>{formatSeconds(logRunTime)}</Field>
               ) : (
-                <Field label={<span title="Estimated from sync timing; GitHub doesn't report a finish time.">Duration (estimated)</span>}>
+                <Field label={<span title="GitHub doesn't report a finish time. Until MARS has the migration log, this is the time until MARS first saw the migration finished (checked every minute while it runs).">Duration (estimated)</span>}>
                   {succeeded ? formatDuration(migration.duration) : <span className="text-muted">Not finished</span>}
                 </Field>
               )}

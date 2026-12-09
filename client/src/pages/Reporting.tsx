@@ -17,6 +17,7 @@ import { PageHeader, Card, EmptyState, Alert, Skeleton, SegmentBar } from '../co
 import { useTheme } from '../utils/ThemeContext';
 import { formatDuration, formatNumber, formatPercent, formatSourceType, toDate } from '../utils/format';
 import { MigrationState } from '../types';
+import { useLiveMigrations } from '../utils/useLiveMigrations';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, ArcElement, Tooltip, Legend);
 
@@ -91,6 +92,7 @@ const Reporting: React.FC = () => {
   const enterprise = import.meta.env.VITE_GITHUB_ENTERPRISE_NAME || undefined;
   const [range, setRange] = useState<Range>('all');
 
+  useLiveMigrations();
   const { data, loading, error } = useQuery(GET_MIGRATION_METRICS, {
     variables: { enterpriseName: enterprise },
     pollInterval: 60_000,
@@ -254,7 +256,7 @@ const Reporting: React.FC = () => {
         <StatsCard title="Success rate" value={m.successRate === null ? '—' : `${Math.round(m.successRate * 100)}%`} tone="success"
           icon={<CheckCircleIcon size={18} />} loading={loading} hint={`${formatNumber(m.succeeded)} succeeded · ${formatNumber(m.failed)} failed`} />
         <StatsCard title="Median duration" value={formatDuration(m.medianDuration)} tone="info" icon={<ClockIcon size={18} />} loading={loading}
-          hint="Estimated from sync timing" />
+          hint="From migration logs where available" />
         <StatsCard title="Avg warnings" value={m.avgWarnings.toFixed(1)} tone="neutral" icon={<AlertIcon size={18} />} loading={loading}
           hint={`${formatNumber(m.orgRows.length)} organization${m.orgRows.length === 1 ? '' : 's'}`} />
       </div>

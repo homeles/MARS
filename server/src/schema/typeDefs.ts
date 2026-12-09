@@ -141,6 +141,60 @@ export const typeDefs = gql`
     phases: [MigrationLogPhase!]!
   }
 
+  """GitHub API quota for the server's token, read from GitHub's x-ratelimit-* response headers."""
+  type RateLimit {
+    """graphql or core (REST)."""
+    resource: String!
+    limit: Int!
+    remaining: Int!
+    used: Int!
+    resetAt: String!
+    """When MARS last saw these numbers from GitHub."""
+    observedAt: String!
+  }
+
+  type WatcherCheck {
+    checked: Int!
+    discovered: Int!
+    updated: Int!
+    apiCalls: Int!
+    durationMs: Int!
+  }
+
+  """The watcher keeps in-flight migrations current between full syncs."""
+  type WatcherStatus {
+    enterpriseName: String!
+    enabled: Boolean!
+    running: Boolean!
+    intervalSeconds: Int!
+    """Migrations still queued or running in MARS."""
+    inFlight: Int!
+    trackedOrganizations: Int!
+    fullSyncRunning: Boolean
+    lastCheckAt: String
+    lastChangeAt: String
+    nextCheckAt: String
+    lastError: String
+    skippedReason: String
+    lastCheck: WatcherCheck
+  }
+
+  type MigrationChange {
+    id: ID!
+    repositoryName: String!
+    organizationName: String!
+    from: MigrationState
+    to: MigrationState!
+  }
+
+  type MigrationsChanged {
+    enterpriseName: String!
+    created: Int!
+    updated: Int!
+    changed: [MigrationChange!]!
+    at: String!
+  }
+
   type OrgAccessStatus {
     orgId: ID!
     orgLogin: String!
@@ -191,6 +245,9 @@ export const typeDefs = gql`
     enterpriseName: String!
     schedule: String!
     enabled: Boolean!
+    watchEnabled: Boolean!
+    watchIntervalSeconds: Int!
+    trackedOrganizations: [String!]!
     lastRun: String
     nextRun: String
     createdAt: String!
@@ -226,6 +283,11 @@ export const typeDefs = gql`
     stored; otherwise fetched from the API link, then the "Migration Log" issue.
     """
     migrationLog(migrationId: ID!, refresh: Boolean): MigrationLog
+    """GitHub API quota per resource (GraphQL first)."""
+    rateLimit: [RateLimit!]!
+    watcherStatus(enterpriseName: String!): WatcherStatus!
+    """Organizations the scheduled sync and the watcher track."""
+    trackedOrganizations(enterpriseName: String!): [String!]!
   }
 
   type EnterpriseStats {
@@ -252,6 +314,10 @@ export const typeDefs = gql`
     deleteUserPreference(key: String!): Boolean!
     updateCronConfig(enterpriseName: String!, schedule: String!, enabled: Boolean!): CronConfig
     deleteMigration(id: ID!): Boolean!
+    setTrackedOrganizations(enterpriseName: String!, organizations: [String!]!): [String!]!
+    updateWatcherConfig(enterpriseName: String!, enabled: Boolean!, intervalSeconds: Int): WatcherStatus!
+    """Runs a watcher check now: refreshes in-flight migrations and looks for new ones."""
+    checkMigrationsNow(enterpriseName: String!): WatcherStatus!
   }
 
   input UserPreferenceInput {
@@ -260,6 +326,9 @@ export const typeDefs = gql`
   }
 
   type Subscription {
+    migrationsChanged(enterpriseName: String!): MigrationsChanged!
+    rateLimitUpdated: [RateLimit!]!
+    watcherStatusUpdated(enterpriseName: String!): WatcherStatus!
     syncProgressUpdated(enterpriseName: String!): [SyncProgress!]!
     syncHistoryUpdated(enterpriseName: String!, syncId: String): SyncHistory!
   }

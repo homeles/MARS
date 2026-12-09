@@ -118,9 +118,9 @@ describe('syncMigrations: re-sync', () => {
     expect(duration).toBeGreaterThanOrEqual(2 * HOUR);
   });
 
-  it('CHARACTERIZATION: fields are not refreshed unless state changed', async () => {
-    // warningsCount / failureReason updates from GitHub are dropped when the
-    // state is unchanged.
+  it('refreshes warningsCount and failureReason even when the state is unchanged', async () => {
+    // Was pinned as a bug in #14: corrections GitHub made after a migration
+    // finished never reached MARS because only state changes were written.
     const createdAt = new Date().toISOString();
     mockGithub({
       'org-a': [{ id: 'RM_1', repositoryName: 'one', state: 'FAILED', createdAt, warningsCount: 0, failureReason: 'first' }],
@@ -134,7 +134,7 @@ describe('syncMigrations: re-sync', () => {
     await sync({ enterpriseName: 'acme' });
 
     const doc = await RepositoryMigration.findOne({ githubId: 'RM_1' });
-    expect(doc).toMatchObject({ warningsCount: 0, failureReason: 'first' });
+    expect(doc).toMatchObject({ warningsCount: 7, failureReason: 'second' });
     expect(await RepositoryMigration.countDocuments()).toBe(1);
   });
 });

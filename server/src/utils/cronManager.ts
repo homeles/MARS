@@ -1,31 +1,19 @@
 import { CronJob } from 'cron';
 import { CronConfig } from '../models/CronConfig';
-import { SyncHistory } from '../models/SyncHistory';
 import { logger } from './logger';
 import { resolvers } from '../schema/resolvers';
+import { getTrackedOrganizations } from './trackedOrgs';
+
+/**
+ * Schedules the full sync. Between full syncs, the watcher (./watcher.ts)
+ * keeps in-flight migrations current, so this can run daily.
+ */
 
 const activeCronJobs = new Map<string, CronJob>();
 
 function calculateNextRun(schedule: string): Date {
   const job = new CronJob(schedule, () => {});
   return job.nextDate().toJSDate();
-}
-
-async function getLastSyncOrganizations(enterpriseName: string): Promise<string[]> {
-  try {
-    const lastSync = await SyncHistory.findOne({ 
-      enterpriseName,
-      status: 'completed'
-    }).sort({ startTime: -1 });
-
-    if (lastSync && lastSync.organizations) {
-      return lastSync.organizations.map(org => org.login);
-    }
-    return [];
-  } catch (error) {
-    logger.error('CronManager', 'Error fetching last sync organizations', { error });
-    return [];
-  }
 }
 
 export async function initializeCronJobs() {
@@ -39,49 +27,47 @@ export async function initializeCronJobs() {
   }
 }
 
+/** One scheduled full sync. Exported for tests. */
+export async function runScheduledSync(enterpriseName: string, schedule: string) {
+  try {
+    logger.info('CronManager', `Starting scheduled sync for ${enterpriseName}`);
+
+    const token = process.env.GITHUB_TOKEN;
+    if (!token) {
+      throw new Error('GITHUB_TOKEN is not set, so the scheduled sync cannot call GitHub.');
+    }
+
+    const selectedOrgs = await getTrackedOrganizations(enterpriseName);
+    if (selectedOrgs.length === 0) {
+      throw new Error('No organizations to sync. Select organizations in Settings and run a sync first.');
+    }
+
+    const result = await resolvers.Mutation.syncMigrations(
+      undefined,
+      { enterpriseName, token, selectedOrganizations: selectedOrgs },
+      { scheduled: true },
+    );
+    if (!result.success) {
+      logger.warn('CronManager', `Scheduled sync for ${enterpriseName} did not run: ${result.message}`);
+    }
+
+    await CronConfig.findOneAndUpdate(
+      { enterpriseName },
+      { lastRun: new Date(), nextRun: calculateNextRun(schedule) },
+    );
+    return result;
+  } catch (error) {
+    logger.error('CronManager', `Error in cron job for ${enterpriseName}`, { error: error instanceof Error ? error.message : error });
+    return { success: false, message: error instanceof Error ? error.message : 'Unknown error', progress: [] };
+  }
+}
+
 export async function scheduleCronJob(enterpriseName: string, schedule: string) {
   try {
-    // Stop existing job if any
     stopCronJob(enterpriseName);
-
-    const job = new CronJob(schedule, async () => {
-      try {
-        logger.info('CronManager', `Starting scheduled sync for ${enterpriseName}`);
-        
-        // Get organizations from last successful sync
-        const selectedOrgs = await getLastSyncOrganizations(enterpriseName);
-        
-        if (selectedOrgs.length === 0) {
-          throw new Error('No organizations found from previous sync');
-        }
-
-        // Execute sync using the resolver
-        await resolvers.Mutation.syncMigrations(
-          undefined,
-          { 
-            enterpriseName, 
-            token: process.env.GITHUB_TOKEN as string,
-            selectedOrganizations: selectedOrgs 
-          }
-        );
-
-        // Update last run time
-        await CronConfig.findOneAndUpdate(
-          { enterpriseName },
-          { 
-            lastRun: new Date(),
-            nextRun: calculateNextRun(schedule)
-          }
-        );
-
-      } catch (error) {
-        logger.error('CronManager', `Error in cron job for ${enterpriseName}`, { error });
-      }
-    });
-
+    const job = new CronJob(schedule, async () => { await runScheduledSync(enterpriseName, schedule); });
     job.start();
     activeCronJobs.set(enterpriseName, job);
-
   } catch (error) {
     logger.error('CronManager', `Error scheduling cron job for ${enterpriseName}`, { error });
     throw error;

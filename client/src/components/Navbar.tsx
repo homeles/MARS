@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import { GraphIcon, GearIcon, MoonIcon, SunIcon, ThreeBarsIcon, XIcon, TelescopeIcon, ChecklistIcon } from '@primer/octicons-react';
 import { useTheme } from '../utils/ThemeContext';
+import RateLimitBadge from './RateLimitBadge';
 
 const NAV = [
   { to: '/', label: 'Migrations', icon: ChecklistIcon, end: true },
@@ -48,6 +49,7 @@ const Navbar: React.FC = () => {
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
+          <RateLimitBadge />
           {enterprise && (
             <span className="hidden items-center gap-1.5 rounded-full border border-line bg-subtle px-2.5 py-1 text-xs text-muted lg:inline-flex"
               title="GitHub enterprise this instance tracks">
