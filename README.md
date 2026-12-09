@@ -2,7 +2,6 @@
 
 **M**igration **A**nalysis & **R**eporting **S**ystem tracks every repository migration you run with [GitHub Enterprise Importer](https://docs.github.com/en/migrations/using-github-enterprise-importer) (GEI) across all the organizations in a GitHub Enterprise Cloud account. It shows which migrations failed and why, keeps each migration's log after GitHub deletes its copy, and reports success rates by organization.
 
-[![CI](https://github.com/homeles/MARS/actions/workflows/ci.yml/badge.svg)](https://github.com/homeles/MARS/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ![The MARS migrations dashboard, showing 420 migrations across 7 organizations with counts per status](docs/images/dashboard.png)
