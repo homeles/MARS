@@ -16,6 +16,9 @@ import {
   completeSyncHistory 
 } from '../utils/resolverUtils';
 import { stopCronJob, scheduleCronJob, calculateNextRun } from '../utils/cronManager';
+import { MigrationLog } from '../models/MigrationLog';
+import { captureLogDuringSync, getMigrationLog } from '../utils/migrationLogs';
+import { summarizeMigrationLog } from '../utils/migrationLogParser';
 
 // GraphQL pagination and order types
 interface PageInfo {
@@ -281,6 +284,12 @@ async function fetchOrganizationMigrations(orgLogin: string, token: string): Pro
 }
 
 async function processMigration(migration: any, enterpriseName: string, orgLogin: string) {
+  const doc = await upsertMigration(migration, enterpriseName, orgLogin);
+  // Download the log now: GitHub's link only lasts 24h after the migration ends.
+  await captureLogDuringSync(doc, migration.migrationLogUrl);
+}
+
+async function upsertMigration(migration: any, enterpriseName: string, orgLogin: string): Promise<IRepositoryMigration> {
   try {
     const createdAtDate = new Date(migration.createdAt);
     if (isNaN(createdAtDate.getTime())) {
@@ -309,9 +318,10 @@ async function processMigration(migration: any, enterpriseName: string, orgLogin
         
         await existingMigration.save();
       }
+      return existingMigration;
     } else {
       // Create new migration with original GitHub timestamp
-      await RepositoryMigration.create({
+      return await RepositoryMigration.create({
         githubId: migration.id,
         databaseId: migration.databaseId,
         sourceUrl: migration.sourceUrl,
@@ -354,6 +364,7 @@ async function fetchMigrationsPage(orgLogin: string, token: string, cursor: stri
             failureReason
             createdAt
             repositoryName
+            migrationLogUrl
             migrationSource {
               id
               name
@@ -744,6 +755,34 @@ export const resolvers = {
       return await OrgAccessStatus.find({ enterpriseName });
     },
 
+    migrationLog: async (
+      _: unknown,
+      { migrationId, refresh }: { migrationId: string; refresh?: boolean },
+      { token }: ResolverContext,
+    ) => {
+      const migration = mongoose.isValidObjectId(migrationId)
+        ? await RepositoryMigration.findById(migrationId)
+        : await RepositoryMigration.findOne({ githubId: migrationId });
+      if (!migration) return null;
+
+      const log = await getMigrationLog(migration, token || process.env.GITHUB_TOKEN || '', { refresh: !!refresh });
+      const summary = log.text ? summarizeMigrationLog(log.text) : null;
+      return {
+        ...log,
+        fetchedAt: log.fetchedAt.toISOString(),
+        migrationId: summary?.migrationId,
+        startedBy: summary?.startedBy,
+        startedAt: summary?.startedAt,
+        completedAt: summary?.completedAt,
+        endedAt: summary?.endedAt,
+        durationMs: summary?.durationMs,
+        lineCount: summary?.lineCount ?? 0,
+        warnings: summary?.warnings ?? [],
+        errors: summary?.errors ?? [],
+        phases: summary?.phases ?? [],
+      };
+    },
+
     cronConfig: async (_: unknown, { enterpriseName }: { enterpriseName: string }) => {
       try {
         const config = await CronConfig.findOne({ enterpriseName });
@@ -767,6 +806,7 @@ export const resolvers = {
     deleteMigration: async (_: unknown, { id }: { id: string }) => {
       try {
         const result = await RepositoryMigration.findByIdAndDelete(id);
+        if (result) await MigrationLog.deleteOne({ migration: result._id });
         return !!result; // Returns true if the migration was found and deleted, false otherwise
       } catch (error) {
         console.error('Error deleting migration:', error);

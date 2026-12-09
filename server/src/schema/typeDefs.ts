@@ -87,7 +87,58 @@ export const typeDefs = gql`
     targetOrganizationName: String
     duration: Float
     migrationSource: MigrationSource
-    migrationLogUrl: String
+    migrationLogUrl: String @deprecated(reason: "Never populated, and GitHub's link expires after 24 hours. Use Query.migrationLog.")
+  }
+
+  enum MigrationLogStatus {
+    AVAILABLE
+    UNAVAILABLE
+  }
+
+  """Where MARS got the log text from."""
+  enum MigrationLogSource {
+    """The signed migrationLogUrl from the GitHub API (kept for 24 hours after the migration)."""
+    API
+    """The "Migration Log" issue in the destination repository."""
+    ISSUE
+  }
+
+  type MigrationLogEntry {
+    timestamp: String!
+    level: String!
+    message: String!
+  }
+
+  type MigrationLogPhase {
+    name: String!
+    startedAt: String
+    completedAt: String
+    durationMs: Float
+  }
+
+  type MigrationLog {
+    status: MigrationLogStatus!
+    source: MigrationLogSource
+    """Why the log isn't available (status UNAVAILABLE)."""
+    reason: String
+    text: String
+    """True when the log exceeded the storage limit and was cut."""
+    truncated: Boolean
+    """The "Migration Log" issue, when the log came from it."""
+    issueUrl: String
+    fetchedAt: String!
+    """GEI's migration UUID, read from the log."""
+    migrationId: String
+    startedBy: String
+    startedAt: String
+    completedAt: String
+    endedAt: String
+    """Run time from the log's first line to "Migration complete" (or its last line)."""
+    durationMs: Float
+    lineCount: Int!
+    warnings: [MigrationLogEntry!]!
+    errors: [MigrationLogEntry!]!
+    phases: [MigrationLogPhase!]!
   }
 
   type OrgAccessStatus {
@@ -170,6 +221,11 @@ export const typeDefs = gql`
     syncHistories(enterpriseName: String!, limit: Int, offset: Int): [SyncHistory!]!
     userPreferences(keys: [String!]): [UserPreference!]!
     cronConfig(enterpriseName: String!): CronConfig
+    """
+    The GEI log for a migration (MARS id or GitHub id). Served from MARS once
+    stored; otherwise fetched from the API link, then the "Migration Log" issue.
+    """
+    migrationLog(migrationId: ID!, refresh: Boolean): MigrationLog
   }
 
   type EnterpriseStats {

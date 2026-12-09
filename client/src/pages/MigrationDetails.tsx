@@ -10,11 +10,11 @@ import {
   XCircleIcon,
   RepoIcon,
   OrganizationIcon,
-  FileIcon,
   ArrowRightIcon,
 } from '@primer/octicons-react';
 import MigrationStatusBadge from '../components/MigrationStatusBadge';
 import { PageHeader, Card, Field, Alert, Skeleton, EmptyState } from '../components/ui';
+import MigrationLogCard, { GET_MIGRATION_LOG, MigrationLogData, formatSeconds } from '../components/MigrationLogCard';
 import { Migration, MigrationState } from '../types';
 import { logger } from '../utils/logger';
 import { formatDateTime, formatDuration, formatRelative, formatSourceType } from '../utils/format';
@@ -41,7 +41,6 @@ const GET_MIGRATION = gql`
       enterpriseName
       targetOrganizationName
       duration
-      migrationLogUrl
       migrationSource {
         id
         name
@@ -103,6 +102,13 @@ const MigrationDetails: React.FC = () => {
   });
 
   const migration: Migration | undefined = data?.migration;
+  const finished = !!migration && [MigrationState.SUCCEEDED, MigrationState.FAILED, MigrationState.FAILED_VALIDATION].includes(migration.state);
+  const { data: logData } = useQuery<{ migrationLog: MigrationLogData | null }>(GET_MIGRATION_LOG, {
+    variables: { migrationId: migration?.id },
+    skip: !finished,
+    fetchPolicy: 'cache-only',
+  });
+  const logRunTime = logData?.migrationLog?.status === 'AVAILABLE' ? logData.migrationLog.durationMs : undefined;
   const back = { label: 'Migrations', to: '/' };
 
   if (loading) {
@@ -163,11 +169,6 @@ const MigrationDetails: React.FC = () => {
                 <LinkExternalIcon size={16} /> Open on GitHub
               </a>
             )}
-            {migration.migrationLogUrl && (
-              <a href={migration.migrationLogUrl} target="_blank" rel="noopener noreferrer" className="btn-secondary">
-                <FileIcon size={16} /> Migration log
-              </a>
-            )}
             <button type="button" className="btn-danger" onClick={() => setConfirming(true)}>
               <TrashIcon size={16} /> Delete
             </button>
@@ -225,23 +226,28 @@ const MigrationDetails: React.FC = () => {
           <Card title="Details">
             <dl className="grid gap-5 sm:grid-cols-2">
               <Field label="Started">{formatDateTime(migration.createdAt)}</Field>
-              <Field label={<span title="Estimated from sync timing; GitHub doesn't report a finish time.">Duration (estimated)</span>}>
-                {succeeded ? formatDuration(migration.duration) : <span className="text-muted">Not finished</span>}
-              </Field>
+              {logRunTime !== undefined && logRunTime !== null ? (
+                <Field label={<span title="From the migration log's timestamps.">Duration</span>}>{formatSeconds(logRunTime)}</Field>
+              ) : (
+                <Field label={<span title="Estimated from sync timing; GitHub doesn't report a finish time.">Duration (estimated)</span>}>
+                  {succeeded ? formatDuration(migration.duration) : <span className="text-muted">Not finished</span>}
+                </Field>
+              )}
               <Field label="Warnings">
                 {migration.warningsCount ? (
-                  <span className="inline-flex items-center gap-1 text-warning"><AlertIcon size={14} />{migration.warningsCount} warning{migration.warningsCount === 1 ? '' : 's'}</span>
+                  <a href="#migration-log" className="inline-flex items-center gap-1 text-warning hover:underline"
+                    onClick={(e) => { e.preventDefault(); document.getElementById('migration-log')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>
+                    <AlertIcon size={14} />{migration.warningsCount} warning{migration.warningsCount === 1 ? '' : 's'}
+                  </a>
                 ) : 'None'}
               </Field>
               <Field label="Enterprise">{migration.enterpriseName}</Field>
             </dl>
-            {migration.warningsCount > 0 && (
-              <p className="mt-4 text-xs text-muted">
-                Warnings are listed in the migration log{migration.migrationLogUrl ? '' : ' (GitHub keeps it for 24 hours after the migration finishes)'} and in the
-                “Migration Log” issue GitHub opens in the destination repository.
-              </p>
-            )}
           </Card>
+
+          <div id="migration-log" className="scroll-mt-20">
+            <MigrationLogCard migrationId={migration.id} repositoryName={migration.repositoryName} finished={finished} failed={failed} />
+          </div>
         </div>
 
         <Card title="Identifiers">
