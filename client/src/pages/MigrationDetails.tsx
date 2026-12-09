@@ -235,14 +235,19 @@ const MigrationDetails: React.FC = () => {
               )}
               <Field label="Warnings">
                 {migration.warningsCount ? (
-                  <span className="inline-flex items-center gap-1 text-warning"><AlertIcon size={14} />{migration.warningsCount} warning{migration.warningsCount === 1 ? '' : 's'}</span>
+                  <a href="#migration-log" className="inline-flex items-center gap-1 text-warning hover:underline"
+                    onClick={(e) => { e.preventDefault(); document.getElementById('migration-log')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>
+                    <AlertIcon size={14} />{migration.warningsCount} warning{migration.warningsCount === 1 ? '' : 's'}
+                  </a>
                 ) : 'None'}
               </Field>
               <Field label="Enterprise">{migration.enterpriseName}</Field>
             </dl>
           </Card>
 
-          <MigrationLogCard migrationId={migration.id} repositoryName={migration.repositoryName} finished={finished} failed={failed} />
+          <div id="migration-log" className="scroll-mt-20">
+            <MigrationLogCard migrationId={migration.id} repositoryName={migration.repositoryName} finished={finished} failed={failed} />
+          </div>
         </div>
 
         <Card title="Identifiers">

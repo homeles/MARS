@@ -205,17 +205,21 @@ const FullLog: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
-const sourceLabel = (log: MigrationLogData) =>
-  log.source === 'ISSUE' ? (
-    <>From the{' '}
-      {log.issueUrl ? (
-        <a href={log.issueUrl} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">“Migration Log” issue</a>
-      ) : '“Migration Log” issue'}{' '}
-      (GitHub's 24-hour link had expired)
-    </>
-  ) : (
-    <>Downloaded from GitHub {log.fetchedAt ? formatDateTime(log.fetchedAt) : ''}</>
-  );
+const sourceLabel = (log: MigrationLogData) => (
+  <>
+    {log.startedBy && <>Started by <span className="text-fg">{log.startedBy}</span> · </>}
+    {log.source === 'ISSUE' ? (
+      <>from the{' '}
+        {log.issueUrl ? (
+          <a href={log.issueUrl} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">“Migration Log” issue</a>
+        ) : '“Migration Log” issue'}{' '}
+        (GitHub's 24-hour link had expired)
+      </>
+    ) : (
+      <>downloaded from GitHub {formatDateTime(log.fetchedAt)}</>
+    )}
+  </>
+);
 
 const MigrationLogCard: React.FC<{
   migrationId: string;
@@ -277,7 +281,6 @@ const MigrationLogCard: React.FC<{
     );
   }
 
-  const runTime = log.durationMs;
   return (
     <Card
       title="Migration log"
@@ -296,13 +299,6 @@ const MigrationLogCard: React.FC<{
       }
     >
       <div className="space-y-5">
-        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <div><dt className="text-xs font-medium text-muted">Run time</dt><dd className="mt-1 text-sm font-medium">{formatSeconds(runTime)}</dd></div>
-          <div><dt className="text-xs font-medium text-muted">Started by</dt><dd className="mt-1 truncate text-sm">{log.startedBy || '—'}</dd></div>
-          <div><dt className="text-xs font-medium text-muted">Warnings</dt><dd className={`mt-1 text-sm ${log.warnings.length ? 'text-warning' : ''}`}>{log.warnings.length}</dd></div>
-          <div><dt className="text-xs font-medium text-muted">Errors</dt><dd className={`mt-1 text-sm ${log.errors.length ? 'text-danger' : ''}`}>{log.errors.length}</dd></div>
-        </dl>
-
         {log.errors.length > 0 && <EntryList entries={log.errors} tone="danger" title={`${log.errors.length} error${log.errors.length === 1 ? '' : 's'}`} />}
         {log.warnings.length > 0 && <EntryList entries={log.warnings} tone="warning" title={`${log.warnings.length} warning${log.warnings.length === 1 ? '' : 's'}`} />}
 
