@@ -12,6 +12,7 @@ A modern, full-stack application to monitor and track GitHub Repository Migratio
 - 📝 Store migration data for historical reference and analysis
 - 🔄 Sync migrations from GitHub API with a personal access token
 - 📈 View statistics about migration success rates and status
+- 📜 Read each migration's log (warnings, errors, phase timings) on its details page, even after GitHub's 24-hour log link expires
 - 📱 Modern, responsive UI built with React and Tailwind CSS
 
 ## Tech Stack
@@ -152,6 +153,15 @@ To use the app:
 3. Provide a GitHub Personal Access Token
 4. Click on "Sync Migrations from GitHub"
 
+### Migration logs
+
+MARS stores each migration's [GEI migration log](https://docs.github.com/en/migrations/using-github-enterprise-importer/completing-your-migration-with-github-enterprise-importer/accessing-your-migration-logs-for-github-enterprise-importer) the first time it finds it, from one of two sources:
+
+1. **The GitHub API.** `RepositoryMigration.migrationLogUrl` is a download link GitHub keeps for 24 hours after a migration finishes. Each sync downloads the log for finished migrations from the last 7 days.
+2. **The "Migration Log" issue** that GEI opens in the destination repository. MARS reads it when the link has expired, matching on the log's `Migration ID`. This needs Issues enabled in the destination repository, and the token needs read access to it.
+
+Once stored, a log is served from MongoDB. The log's timestamps also replace the estimated migration duration with the real run time.
+
 ## API Documentation
 
 ### REST API Endpoints
@@ -169,6 +179,7 @@ The GraphQL API is available at http://localhost:4000/graphql and provides:
   - `repositoryMigrations`: Get migrations by state
   - `repositoryMigration`: Get migration by ID
   - `allMigrations`: Get all migrations from the local database
+  - `migrationLog(migrationId, refresh)`: Get a migration's GEI log, with warnings, errors and phase timings
 
 - Mutations:
   - `syncMigrations`: Sync migrations from GitHub to the local database
