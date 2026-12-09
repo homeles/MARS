@@ -103,7 +103,7 @@ const LiveStatus: React.FC<{ enterpriseName: string; inFlightHint?: number }> = 
         : 'Nothing in flight · checks for new ones every 5 min';
 
   return (
-    <div className="flex min-w-0 items-center gap-3" data-testid="live-status">
+    <div className="flex min-w-0 items-center gap-3" data-testid="live-status" data-grow>
       <span className="min-w-0 text-left text-xs leading-tight sm:text-right" title={s.lastCheckAt ? `Last check ${formatDateTime(s.lastCheckAt)}${s.nextCheckAt ? ` · next ${formatDateTime(s.nextCheckAt)}` : ''}` : undefined}>
         <span className="inline-flex items-center gap-1.5 font-medium text-fg">
           <span className={`relative flex h-2 w-2`}>
