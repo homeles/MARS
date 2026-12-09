@@ -18,11 +18,11 @@ import {
 import { stopCronJob, scheduleCronJob, calculateNextRun } from '../utils/cronManager';
 import { MigrationLog } from '../models/MigrationLog';
 import { getMigrationLog } from '../utils/migrationLogs';
-import { GithubMigration, MIGRATIONS_CHANGED, MigrationsChangedPayload, publishMigrationsChanged, storeMigration } from '../utils/migrationStore';
+import { GithubMigration, IN_FLIGHT_STATES, MIGRATIONS_CHANGED, MigrationsChangedPayload, publishMigrationsChanged, storeMigration } from '../utils/migrationStore';
 import { getRateLimits, RATE_LIMIT_UPDATED, refreshRateLimit } from '../utils/rateLimit';
 import { beginFullSync, endFullSync, isFullSyncRunning, waitForTick } from '../utils/syncLock';
 import { getTrackedOrganizations, setTrackedOrganizations } from '../utils/trackedOrgs';
-import { checkNow, getWatcherStatus, startWatcher, stopWatcher, WATCHER_STATUS_UPDATED } from '../utils/watcher';
+import { checkNow, getWatcherStatus, nudgeWatcher, startWatcher, stopWatcher, WATCHER_STATUS_UPDATED } from '../utils/watcher';
 import { summarizeMigrationLog } from '../utils/migrationLogParser';
 
 // GraphQL pagination and order types
@@ -746,7 +746,9 @@ export const resolvers = {
 
     watcherStatus: async (_: unknown, { enterpriseName }: { enterpriseName: string }) => {
       const status = getWatcherStatus(enterpriseName);
-      return { ...status, fullSyncRunning: isFullSyncRunning(enterpriseName) };
+      // Count live: a full sync or a delete may have changed it since the last check.
+      const inFlight = await RepositoryMigration.countDocuments({ enterpriseName, state: { $in: IN_FLIGHT_STATES } });
+      return { ...status, inFlight, fullSyncRunning: isFullSyncRunning(enterpriseName) };
     },
 
     trackedOrganizations: async (_: unknown, { enterpriseName }: { enterpriseName: string }) => {
@@ -1120,6 +1122,7 @@ export const resolvers = {
       } finally {
         endFullSync(enterpriseName);
         publishMigrationsChanged({ enterpriseName, ...changes });
+        await nudgeWatcher(enterpriseName).catch(() => undefined);
       }
     },
 

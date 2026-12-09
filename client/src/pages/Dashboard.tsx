@@ -333,8 +333,8 @@ export const Dashboard: React.FC = () => {
         }
         actions={
           <>
-            {import.meta.env.VITE_GITHUB_ENTERPRISE_NAME && <LiveStatus enterpriseName={import.meta.env.VITE_GITHUB_ENTERPRISE_NAME} />}
-            <button type="button" onClick={exportToCSV} disabled={isExporting || stats.total === 0} className="btn-secondary" title="Download every migration as CSV">
+            {import.meta.env.VITE_GITHUB_ENTERPRISE_NAME && <LiveStatus enterpriseName={import.meta.env.VITE_GITHUB_ENTERPRISE_NAME} inFlightHint={initialLoading || anyFilter ? undefined : stats.inProgress + stats.queued} />}
+            <button type="button" onClick={exportToCSV} disabled={isExporting || stats.total === 0} className="btn-secondary shrink-0" title="Download every migration as CSV" aria-label="Export CSV">
               {isExporting ? <SyncIcon size={16} className="animate-spin" /> : <DownloadIcon size={16} />}
               <span className="hidden sm:inline">{isExporting ? 'Exporting…' : 'Export CSV'}</span>
             </button>

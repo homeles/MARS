@@ -20,6 +20,7 @@ import {
   stopAllWatchers,
   waitForWatcher,
 } from '../utils/watcher';
+import { mockGithub as mockSync } from './githubMock';
 import { makeMigration } from './factories';
 import { mockGithub } from './githubMock';
 
@@ -245,6 +246,33 @@ describe('watcher: schedule', () => {
     expect(post).not.toHaveBeenCalled();
     expect(getWatcherStatus(ENT).skippedReason).toMatch(/quota low/);
     expect(Date.parse(getWatcherStatus(ENT).nextCheckAt!)).toBeGreaterThanOrEqual(resetAt * 1000);
+  });
+
+  it('switches to the fast interval right after a full sync finds a running migration', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    await track(['org-a']);
+    vi.spyOn(axios, 'post').mockResolvedValueOnce({ data: { data: { o0: { repositoryMigrations: { nodes: [] } } } } });
+    await startWatcher(ENT, 'token', 60);
+    await vi.advanceTimersByTimeAsync(2_100);
+    await waitForWatcher(ENT);
+    const idleDue = Date.parse(getWatcherStatus(ENT).nextCheckAt!) - Date.now();
+    expect(idleDue).toBeGreaterThan(60_000);
+
+    vi.restoreAllMocks();
+    mockSync({ 'org-a': [{ id: 'RM_run', repositoryName: 'run', state: 'IN_PROGRESS', createdAt: new Date().toISOString() }] });
+    await (resolvers.Mutation.syncMigrations as any)(undefined, { enterpriseName: ENT, token: 't', selectedOrganizations: ['org-a'] });
+
+    expect(getWatcherStatus(ENT).inFlight).toBe(1);
+    expect(Date.parse(getWatcherStatus(ENT).nextCheckAt!) - Date.now()).toBeLessThanOrEqual(60_000);
+  });
+
+  it('Query.watcherStatus counts in-flight migrations live', async () => {
+    await startWatcher(ENT, 'token', 60, { immediate: false });
+    await makeMigration({ githubId: 'RM_q', enterpriseName: ENT, state: MigrationState.QUEUED });
+
+    const res = await (resolvers.Query as any).watcherStatus(undefined, { enterpriseName: ENT });
+
+    expect(res).toMatchObject({ enabled: true, inFlight: 1, fullSyncRunning: false });
   });
 
   it('"Check now" runs a check right away', async () => {

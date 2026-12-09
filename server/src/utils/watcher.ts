@@ -255,6 +255,25 @@ export function stopWatcher(enterpriseName: string): void {
   publish(s);
 }
 
+/**
+ * Called after a full sync: recounts in-flight migrations and, if some are
+ * now in flight while the watcher was idle, moves the next check up to the
+ * fast interval instead of waiting for the idle one.
+ */
+export async function nudgeWatcher(enterpriseName: string): Promise<void> {
+  const s = watchers.get(enterpriseName);
+  if (!s || !s.enabled) return;
+  s.inFlight = await RepositoryMigration.countDocuments({ enterpriseName, state: { $in: IN_FLIGHT_STATES } });
+  if (!s.current && s.inFlight > 0) {
+    const due = s.nextCheckAt ? Date.parse(s.nextCheckAt) - Date.now() : Infinity;
+    if (due > s.intervalSeconds * 1000) {
+      if (s.timer) clearTimeout(s.timer);
+      scheduleNext(s);
+    }
+  }
+  publish(s);
+}
+
 /** Runs a check now (the "Check now" button), then resumes the normal schedule. */
 export async function checkNow(enterpriseName: string): Promise<WatcherStatus> {
   const s = watchers.get(enterpriseName);
