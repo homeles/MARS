@@ -22,6 +22,7 @@ export interface FakeGithubMigration {
   failureReason?: string | null;
   databaseId?: string;
   sourceUrl?: string;
+  migrationLogUrl?: string | null;
 }
 
 export function mockGithub(orgs: Record<string, FakeGithubMigration[]>) {

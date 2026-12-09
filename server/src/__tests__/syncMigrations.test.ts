@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import axios from 'axios';
+import { MigrationLog } from '../models/MigrationLog';
 import { MigrationState, RepositoryMigration } from '../models/RepositoryMigration';
 import { SyncHistory } from '../models/SyncHistory';
 import { pubsub, SYNC_PROGRESS_UPDATED } from '../pubsub';
 import { resolvers } from '../schema/resolvers';
 import { syncHistoryResolvers } from '../utils/resolverUtils';
 import { mockGithub } from './githubMock';
+import { SUCCEEDED_LOG } from './migrationLogFixtures';
 
 /**
  * CHARACTERIZATION TESTS: `syncMigrations`, the GitHub -> MongoDB write path.
@@ -219,5 +222,67 @@ describe('syncMigrations: sync history and progress', () => {
     const { value } = await first;
     expect(value.syncHistoryUpdated).toMatchObject({ enterpriseName: 'acme', status: 'in-progress' });
     await iterator.return?.();
+  });
+});
+
+describe('syncMigrations: migration logs', () => {
+  const LOG_URL = 'https://objects-origin.githubusercontent.com/logs/x-logs.txt?X-Amz-Signature=abc';
+
+  it('downloads the log while GitHub still has it, and uses it for the real duration', async () => {
+    const createdAt = new Date(Date.now() - 3 * HOUR);
+    // The log's own timestamps are what count: rewrite the fixture around createdAt.
+    const start = createdAt.getTime();
+    const log = SUCCEEDED_LOG.replace(/\[2026-03-02T10:0(\d):(\d\d)Z\]/g, (_m, min, sec) =>
+      `[${new Date(start + Number(min) * 60_000 + Number(sec) * 1000).toISOString().replace('.000', '')}]`);
+    mockGithub({
+      'org-a': [{ id: 'RM_1', repositoryName: 'one', state: 'SUCCEEDED', createdAt: createdAt.toISOString(), migrationLogUrl: LOG_URL }],
+    });
+    const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: log });
+
+    await sync({ enterpriseName: 'acme' });
+
+    expect(get).toHaveBeenCalledWith(LOG_URL, expect.anything());
+    const doc = await RepositoryMigration.findOne({ githubId: 'RM_1' });
+    expect(await MigrationLog.findOne({ migration: doc!._id }).lean()).toMatchObject({ status: 'AVAILABLE', source: 'API', text: log });
+    // 4m08s from the log, not the 3h since createdAt.
+    expect(doc!.duration).toBe(4 * 60_000 + 8_000);
+  });
+
+  it('downloads each log once, not on every sync', async () => {
+    const createdAt = new Date().toISOString();
+    mockGithub({ 'org-a': [{ id: 'RM_1', repositoryName: 'one', state: 'FAILED', createdAt, migrationLogUrl: LOG_URL }] });
+    const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: SUCCEEDED_LOG });
+
+    await sync({ enterpriseName: 'acme' });
+    await sync({ enterpriseName: 'acme' });
+
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips migrations that haven't finished or are too old for the link to work", async () => {
+    mockGithub({
+      'org-a': [
+        { id: 'RM_1', repositoryName: 'one', state: 'IN_PROGRESS', createdAt: new Date().toISOString(), migrationLogUrl: LOG_URL },
+        { id: 'RM_2', repositoryName: 'two', state: 'SUCCEEDED', createdAt: new Date(Date.now() - 30 * 24 * HOUR).toISOString(), migrationLogUrl: LOG_URL },
+      ],
+    });
+    const get = vi.spyOn(axios, 'get');
+
+    await sync({ enterpriseName: 'acme' });
+
+    expect(get).not.toHaveBeenCalled();
+    expect(await MigrationLog.countDocuments()).toBe(0);
+  });
+
+  it('a log download failure does not fail the sync', async () => {
+    mockGithub({ 'org-a': [{ id: 'RM_1', repositoryName: 'one', state: 'SUCCEEDED', createdAt: new Date().toISOString(), migrationLogUrl: LOG_URL }] });
+    vi.spyOn(axios, 'get').mockRejectedValue(new Error('socket hang up'));
+
+    const result = await sync({ enterpriseName: 'acme' });
+
+    expect(result.success).toBe(true);
+    expect(result.progress[0].error).toBeUndefined();
+    expect(await RepositoryMigration.countDocuments()).toBe(1);
+    expect(await MigrationLog.countDocuments()).toBe(0);
   });
 });

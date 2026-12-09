@@ -70,6 +70,12 @@ const client = new ApolloClient({
           allMigrations: {
             keyArgs: ['state', 'enterpriseName', 'organizationName', 'search', 'orderBy'],
             merge: false
+          },
+          // `refresh` only forces a new GitHub lookup; it's the same log, so
+          // keep one cache entry per migration (Details reads it for the run time).
+          migrationLog: {
+            keyArgs: ['migrationId'],
+            merge: false
           }
         }
       }
