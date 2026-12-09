@@ -29,7 +29,7 @@
     "graphql-tag": "^2.12.7",
     "graphql-ws": "^5.16.2",
     "lodash": "^4.18.1",
-    "mongoose": "^8.24.11",
+    "mongoose": "^9.13.3",
     "ws": "^8.23.0"
   },
   "devDependencies": {

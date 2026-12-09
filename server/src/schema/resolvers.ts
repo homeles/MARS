@@ -1261,7 +1261,7 @@ export const resolvers = {
           },
           { 
             upsert: true, 
-            new: true,
+            returnDocument: 'after',
             runValidators: true
           }
         );
