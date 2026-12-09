@@ -135,7 +135,7 @@ async function storeAvailable(t: LookupTarget, source: MigrationLogSource, raw: 
       $set: { githubId: t.githubId, status: MigrationLogStatus.AVAILABLE, source, text, truncated, issueUrl, fetchedAt: new Date() },
       $unset: { reason: 1 },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   );
 
   // The log says when the migration really finished, which the API doesn't.
@@ -155,7 +155,7 @@ async function storeUnavailable(t: LookupTarget, reason: string): Promise<IMigra
       $set: { githubId: t.githubId, status: MigrationLogStatus.UNAVAILABLE, reason, fetchedAt: new Date() },
       $unset: { text: 1, source: 1, truncated: 1, issueUrl: 1 },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   );
   return doc!;
 }

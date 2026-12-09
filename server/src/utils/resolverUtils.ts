@@ -28,7 +28,7 @@ export const userPreferenceResolvers = {
         const preference = await UserPreference.findOneAndUpdate(
           { key },
           { key, value },
-          { upsert: true, new: true, runValidators: true }
+          { upsert: true, returnDocument: 'after', runValidators: true }
         );
         // Return a plain object with just the needed fields to avoid type issues
         return preference ? { key: preference.key, value: preference.value } : null;
@@ -47,7 +47,7 @@ export const userPreferenceResolvers = {
           const preference = await UserPreference.findOneAndUpdate(
             { key },
             { key, value },
-            { upsert: true, new: true, runValidators: true }
+            { upsert: true, returnDocument: 'after', runValidators: true }
           );
           
           // Return only the needed fields as a plain object to avoid type issues
@@ -192,7 +192,7 @@ export async function updateSyncHistory(syncId: string, updates: Partial<ISyncHi
     const syncHistory = await SyncHistory.findOneAndUpdate(
       { syncId },
       updates,
-      { new: true }
+      { returnDocument: 'after' }
     );
     
     if (syncHistory) {
@@ -269,7 +269,7 @@ export async function updateOrgSyncHistory(
     const updatedSyncHistory = await SyncHistory.findOneAndUpdate(
       { syncId },
       { $set: updateObj },
-      { new: true }
+      { returnDocument: 'after' }
     );
     
     if (updatedSyncHistory) {
@@ -339,7 +339,7 @@ export async function completeSyncHistory(syncId: string, status: 'completed' | 
           durationMs: durationMs // Store duration for easier retrieval
         }
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     
     if (syncHistory) {
