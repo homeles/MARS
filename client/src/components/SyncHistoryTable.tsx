@@ -1,6 +1,8 @@
 import React from 'react';
+import { HistoryIcon } from '@primer/octicons-react';
+import { EmptyState, Alert, Skeleton } from './ui';
+import { formatDateTime, formatRelative, toDate } from '../utils/format';
 
-// Basic structure for SyncHistoryTable component
 interface SyncHistory {
   syncId: string;
   startTime: string;
@@ -12,6 +14,7 @@ interface SyncHistory {
     totalMigrations: number;
     totalPages: number;
     elapsedTimeMs: number;
+    errors?: string[] | null;
   }>;
   completedOrganizations: number;
   totalOrganizations: number;
@@ -20,192 +23,74 @@ interface SyncHistory {
 interface SyncHistoryTableProps {
   syncHistories?: SyncHistory[];
   loading?: boolean;
-  error?: any;
+  error?: { message: string } | null;
 }
+
+const elapsed = (start: string, end?: string): string => {
+  const s = toDate(start);
+  const e = end ? toDate(end) : new Date();
+  if (!s || !e) return '—';
+  const sec = Math.max(0, Math.round((e.getTime() - s.getTime()) / 1000));
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  if (m < 60) return `${m}m ${sec % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+};
+
+const STATUS = {
+  completed: 'bg-success/10 text-success ring-success/25',
+  failed: 'bg-danger/10 text-danger ring-danger/25',
+  'in-progress': 'bg-info/10 text-info ring-info/25',
+} as Record<string, string>;
 
 const SyncHistoryTable: React.FC<SyncHistoryTableProps> = ({ syncHistories = [], loading = false, error }) => {
   if (loading) {
-    return <div className="text-center p-4 text-gray-600 dark:text-gray-300">Loading sync history...</div>;
+    return <div className="space-y-3 p-5">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-5 w-full" />)}</div>;
   }
-
   if (error) {
-    return <div className="text-center p-4 text-red-600 dark:text-red-400">Error loading sync history: {error.message}</div>;
+    return <div className="p-5"><Alert title="Couldn't load sync history">{error.message}</Alert></div>;
   }
-
   if (syncHistories.length === 0) {
-    return <div className="text-center p-4 text-gray-600 dark:text-gray-300">No synchronization history available.</div>;
+    return <EmptyState icon={<HistoryIcon size={24} />} title="No syncs yet" description="Run a sync above and it will show up here." />;
   }
-
-  // Helper function to safely format dates
-  const formatDate = (dateString: string): string => {
-    try {
-      // Check if dateString is valid before creating a Date object
-      if (!dateString || dateString.trim() === '') {
-        return 'Not Available';
-      }
-      
-      // Try to fix common date format issues
-      let dateToFormat = dateString;
-      
-      // If it's a unix timestamp (number as string)
-      if (/^\d+$/.test(dateString)) {
-        dateToFormat = new Date(parseInt(dateString)).toISOString();
-      }
-      
-      const date = new Date(dateToFormat);
-      
-      // Check if date is valid
-      if (isNaN(date.getTime())) {
-        console.warn("Invalid date format received:", dateString);
-        return 'Not Available';
-      }
-      
-      // Format date in a more readable format
-      const options: Intl.DateTimeFormatOptions = { 
-        year: 'numeric', 
-        month: 'short', 
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-      };
-      
-      return date.toLocaleString(undefined, options);
-    } catch (e) {
-      console.error("Error formatting date:", e);
-      return 'Not Available';
-    }
-  };
-
-  // Helper function to calculate duration
-  const calculateDuration = (startTime: string, endTime?: string): string => {
-    try {
-      // Try to handle unix timestamp
-      let startToUse = startTime;
-      let endToUse = endTime;
-      
-      // If it's a unix timestamp (number as string)
-      if (startTime && /^\d+$/.test(startTime)) {
-        startToUse = new Date(parseInt(startTime)).toISOString();
-      }
-      
-      if (endTime && /^\d+$/.test(endTime)) {
-        endToUse = new Date(parseInt(endTime)).toISOString();
-      }
-      
-      if (!startToUse) return '0 min';
-      
-      const start = new Date(startToUse);
-      if (isNaN(start.getTime())) return '0 min';
-      
-      // If no end time is provided or it's invalid, use current time
-      const end = endToUse ? new Date(endToUse) : new Date();
-      if (isNaN(end.getTime())) return '0 min';
-      
-      const durationMinutes = Math.max(0, Math.round((end.getTime() - start.getTime()) / (1000 * 60)));
-      
-      // Format duration more nicely
-      if (durationMinutes < 1) {
-        return 'Less than a minute';
-      } else if (durationMinutes === 1) {
-        return '1 minute';
-      } else if (durationMinutes < 60) {
-        return `${durationMinutes} minutes`;
-      } else {
-        const hours = Math.floor(durationMinutes / 60);
-        const minutes = durationMinutes % 60;
-        
-        if (minutes === 0) {
-          return hours === 1 ? '1 hour' : `${hours} hours`;
-        } else {
-          const hourText = hours === 1 ? '1 hour' : `${hours} hours`;
-          const minuteText = minutes === 1 ? '1 minute' : `${minutes} minutes`;
-          return `${hourText}, ${minuteText}`;
-        }
-      }
-    } catch (e) {
-      console.error("Error calculating duration:", e);
-      return '0 min';
-    }
-  };
-
-  // Helper function to format organization names for display
-  const formatOrganizationDisplay = (organizations: any[]): string => {
-    if (!organizations || organizations.length === 0) return 'None';
-    
-    const orgNames = organizations.map(org => org.name || org.login);
-    if (orgNames.length <= 3) return orgNames.join(', ');
-    
-    return `${orgNames.slice(0, 3).join(', ')} +${orgNames.length - 3} more`;
-  };
 
   return (
     <div className="overflow-x-auto">
-      <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-600">
-        <thead className="bg-gray-100 dark:bg-gray-700">
+      <table className="min-w-full">
+        <thead className="table-head">
           <tr>
-            <th scope="col" className="px-6 py-3 text-left text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
-              Date
-            </th>
-            <th scope="col" className="px-6 py-3 text-left text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
-              Enterprise
-            </th>
-            <th scope="col" className="px-6 py-3 text-left text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
-              Organizations
-            </th>
-            <th scope="col" className="px-6 py-3 text-left text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
-              Migrations
-            </th>
-            <th scope="col" className="px-6 py-3 text-left text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
-              Status
-            </th>
-            <th scope="col" className="px-6 py-3 text-left text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
-              Duration
-            </th>
+            <th>Started</th>
+            <th>Status</th>
+            <th>Organizations</th>
+            <th className="text-right">Migrations</th>
+            <th className="text-right">Took</th>
           </tr>
         </thead>
-        <tbody className="bg-white divide-y divide-gray-200 dark:bg-gray-800 dark:divide-gray-600">
-          {syncHistories.map((item: SyncHistory) => {
-            // Get formatted org display and full org list for tooltip
-            const orgDisplay = formatOrganizationDisplay(item.organizations);
-            const fullOrgList = item.organizations.map(org => org.login).join('\n');
-
+        <tbody>
+          {syncHistories.map((h) => {
+            const total = h.organizations.reduce((a, o) => a + (o.totalMigrations || 0), 0);
+            const names = h.organizations.map((o) => o.login);
+            const errs = h.organizations.flatMap((o) => o.errors || []);
             return (
-              <tr key={item.syncId} className="hover:bg-gray-50 dark:hover:bg-gray-700">
-                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700 dark:text-gray-300">
-                  {formatDate(item.startTime)}
+              <tr key={h.syncId} className="table-row hover:bg-subtle">
+                <td className="whitespace-nowrap">
+                  <span title={formatDateTime(h.startTime)}>{formatRelative(h.startTime)}</span>
                 </td>
-                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700 dark:text-gray-300">
-                  {item.enterpriseName || 'N/A'}
-                </td>
-                <td 
-                  className="px-6 py-4 whitespace-nowrap text-sm text-gray-700 dark:text-gray-300 cursor-help"
-                  title={fullOrgList}
-                >
-                  {orgDisplay}
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700 dark:text-gray-300">
-                  {/* Show the number of migrations that were synced */}
-                  {(() => {
-                    if (item.status === 'in-progress') {
-                      return 'In progress';
-                    }
-                    
-                    const totalMigrations = item.organizations.reduce((sum, org) => 
-                      sum + (org.totalMigrations || 0), 0);
-                    return totalMigrations > 0 ? totalMigrations : 'None';
-                  })()}
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap">
-                  <span className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full 
-                    ${item.status === 'completed' ? 'bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100' : 
-                      item.status === 'failed' ? 'bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-100' : 
-                      'bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-100'}`}>
-                    {item.status || 'unknown'}
+                <td>
+                  <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ring-1 ring-inset ${STATUS[h.status] || 'bg-muted/10 text-muted ring-muted/25'}`}>
+                    {h.status.replace('-', ' ')}
                   </span>
+                  {errs.length > 0 && <span className="ml-2 text-xs text-danger" title={errs.join('\n')}>{errs.length} error{errs.length === 1 ? '' : 's'}</span>}
                 </td>
-                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700 dark:text-gray-300">
-                  {item.status === 'in-progress' ? 'In progress' : calculateDuration(item.startTime, item.endTime)}
+                <td className="max-w-[22rem]">
+                  <span className="block truncate" title={names.join(', ')}>
+                    {names.slice(0, 3).join(', ')}
+                    {names.length > 3 && <span className="text-muted"> +{names.length - 3} more</span>}
+                  </span>
+                  <span className="text-xs text-muted">{h.completedOrganizations}/{h.totalOrganizations} completed</span>
                 </td>
+                <td className="text-right tabular-nums">{total.toLocaleString()}</td>
+                <td className="whitespace-nowrap text-right tabular-nums text-muted">{elapsed(h.startTime, h.endTime)}</td>
               </tr>
             );
           })}

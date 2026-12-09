@@ -31,6 +31,7 @@ interface MigrationOrder {
 
 interface AllMigrationsArgs {
   state?: MigrationState;
+  states?: MigrationState[];
   before?: string;
   after?: string;
   first?: number;
@@ -401,6 +402,7 @@ export const resolvers = {
   Query: {
     allMigrations: async (_: unknown, { 
       state, 
+      states,
       pageSize = 10,
       page = 1,
       orderBy,
@@ -432,8 +434,16 @@ export const resolvers = {
           ];
         }
 
+        // `states` narrows only the returned rows. The per-state counts below
+        // keep describing the whole set matched by the other filters, so the
+        // dashboard's status breakdown stays visible while a status is selected.
+        const rowQuery: any = { ...query };
+        if (states && states.length > 0) {
+          rowQuery.state = state ? { $in: states.includes(state) ? [state] : [] } : { $in: states };
+        }
+
         // Get total count for pagination info
-        const totalCount = await RepositoryMigration.countDocuments(query);
+        const totalCount = await RepositoryMigration.countDocuments(rowQuery);
         
         // Handle pagination
         let limit = pageSize;
@@ -478,7 +488,7 @@ export const resolvers = {
         }
 
         // Execute query with pagination and case-insensitive sorting
-        const migrations = await RepositoryMigration.find(query)
+        const migrations = await RepositoryMigration.find(rowQuery)
           .collation({ locale: 'en', strength: 2 }) // strength: 2 means case-insensitive
           .sort({ [sortField]: sortDirection })
           .skip(skip)
@@ -526,6 +536,7 @@ export const resolvers = {
             currentPage: Math.floor(skip / limit) + 1
           },
           totalCount: allCount,
+          matchedCount: totalCount,
           completedCount,
           failedCount,
           inProgressCount,

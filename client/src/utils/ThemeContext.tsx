@@ -7,22 +7,32 @@ type ThemeContextType = {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
+const STORAGE_KEY = 'darkMode';
+
+/** Stored choice first, then the OS preference. */
+const initialDarkMode = (): boolean => {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved !== null) return JSON.parse(saved) === true;
+  } catch {
+    /* ignore unreadable storage */
+  }
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+};
+
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [isDarkMode, setIsDarkMode] = useState(() => {
-    const saved = localStorage.getItem('darkMode');
-    return saved ? JSON.parse(saved) : true; // Default to dark mode
-  });
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(initialDarkMode);
 
   useEffect(() => {
-    localStorage.setItem('darkMode', JSON.stringify(isDarkMode));
-    if (isDarkMode) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(isDarkMode));
+    } catch {
+      /* ignore */
     }
+    document.documentElement.classList.toggle('dark', isDarkMode);
   }, [isDarkMode]);
 
-  const toggleDarkMode = () => setIsDarkMode(!isDarkMode);
+  const toggleDarkMode = () => setIsDarkMode((v) => !v);
 
   return (
     <ThemeContext.Provider value={{ isDarkMode, toggleDarkMode }}>

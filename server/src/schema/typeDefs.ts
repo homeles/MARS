@@ -41,6 +41,8 @@ export const typeDefs = gql`
     nodes: [RepositoryMigration!]!
     pageInfo: PageInfo!
     totalCount: Int!
+    """Rows matching every filter, including \`states\` (what the pages page through)."""
+    matchedCount: Int!
     completedCount: Int!
     failedCount: Int!
     inProgressCount: Int!
@@ -148,6 +150,8 @@ export const typeDefs = gql`
     enterprise(slug: String!): Enterprise
     allMigrations(
       state: MigrationState
+      """Match any of these states. Combined with \`state\` if both are given."""
+      states: [MigrationState!]
       before: String
       after: String
       first: Int

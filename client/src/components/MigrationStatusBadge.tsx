@@ -1,29 +1,23 @@
 import React from 'react';
+import { statusMeta, TONE_CLASSES } from '../utils/status';
 
-const getStatusStyles = (status: string): string => {
-  switch (status.toLowerCase()) {
-    case 'pending_validation':
-      return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-100';
-    case 'in_progress':
-      return 'bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100';
-    case 'succeeded':
-      return 'bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100';
-    case 'failed':
-    case 'failed_validation':
-      return 'bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-100';
-    case 'queued':
-      return 'bg-purple-100 text-purple-800 dark:bg-purple-800 dark:text-purple-100';
-    case 'not_started':
-      return 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-100';
-    default:
-      return 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-100';
-  }
-};
-
-const MigrationStatusBadge: React.FC<{ status: string }> = ({ status }) => {
+/** Pill with a colored dot. The dot pulses for active states. */
+const MigrationStatusBadge: React.FC<{ status: string; size?: 'sm' | 'md' }> = ({ status, size = 'sm' }) => {
+  const meta = statusMeta(status);
+  const tone = TONE_CLASSES[meta.tone];
+  const active = meta.tone === 'info';
   return (
-    <span className={`px-3 py-1 rounded-full text-sm font-medium ${getStatusStyles(status)}`}>
-      {status.replace('_', ' ').charAt(0).toUpperCase() + status.slice(1).toLowerCase()}
+    <span
+      title={meta.hint}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full font-medium ring-1 ring-inset ${tone.pill} ${
+        size === 'md' ? 'px-3 py-1 text-sm' : 'px-2.5 py-0.5 text-xs'
+      }`}
+    >
+      <span className="relative flex h-1.5 w-1.5">
+        {active && <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 ${tone.dot}`} />}
+        <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${tone.dot}`} />
+      </span>
+      {meta.label}
     </span>
   );
 };

@@ -1,86 +1,99 @@
-import React, { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { FaBars, FaTimes, FaChartBar } from 'react-icons/fa';
-import { TelescopeIcon, FileIcon, GearIcon } from '@primer/octicons-react';
+import React, { useEffect, useState } from 'react';
+import { NavLink, Link, useLocation } from 'react-router-dom';
+import { GraphIcon, GearIcon, MoonIcon, SunIcon, ThreeBarsIcon, XIcon, TelescopeIcon, ChecklistIcon } from '@primer/octicons-react';
+import { useTheme } from '../utils/ThemeContext';
+
+const NAV = [
+  { to: '/', label: 'Migrations', icon: ChecklistIcon, end: true },
+  { to: '/reporting', label: 'Reports', icon: GraphIcon, end: false },
+  { to: '/settings', label: 'Settings', icon: GearIcon, end: false },
+];
+
+const enterprise = import.meta.env.VITE_GITHUB_ENTERPRISE_NAME || '';
 
 const Navbar: React.FC = () => {
+  const { isDarkMode, toggleDarkMode } = useTheme();
+  const [open, setOpen] = useState(false);
   const location = useLocation();
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
 
-  const isActive = (path: string) =>
-    location.pathname === path
-      ? 'text-white dark:text-white'
-      : 'text-gray-500 dark:text-gray-500';
+  useEffect(() => setOpen(false), [location.pathname]);
+
+  const linkClass = ({ isActive }: { isActive: boolean }) =>
+    `relative inline-flex h-14 items-center gap-2 px-1 text-sm font-medium transition-colors ${
+      isActive
+        ? 'text-fg after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-accent'
+        : 'text-muted hover:text-fg'
+    }`;
 
   return (
-    <nav className="bg-white dark:bg-gray-800 shadow">
-      <div className="max-w-7xl mx-auto px-4 sm:px-2">
-        <div className="flex items-center justify-between h-16">
-          {/* Logo */}
-          <div className="flex-shrink-0">
-            <Link to="/" className="text-xl font-bold text-gray-900 dark:text-white hover:text-gray-700 dark:hover:text-gray-200 transition">
-              <div className="flex flex-col items-start justify-center whitespace-nowrap">
-                <div className="flex items-center text-lg font-bold text-gray-800 dark:text-gray-100">
-                  <TelescopeIcon size={18} className="mr-2" />
-                  <span style={{ color: '#E57300' }}>MARS</span>
-                </div>
-                <span className="text-xs font-medium text-gray-600 dark:text-gray-400 mt-1">
-                  Migration Analysis & Reporting System
-                </span>
-              </div>
-            </Link>
-          </div>
+    <header className="sticky top-0 z-30 border-b border-line bg-surface/85 backdrop-blur supports-[backdrop-filter]:bg-surface/75">
+      <div className="mx-auto flex h-14 max-w-7xl items-center gap-6 px-4 sm:px-6">
+        <Link to="/" className="flex shrink-0 items-center gap-2.5" aria-label="MARS home">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-rose-600 text-white shadow-sm">
+            <TelescopeIcon size={16} />
+          </span>
+          <span className="leading-tight">
+            <span className="block text-sm font-semibold tracking-tight text-fg">MARS</span>
+            <span className="hidden text-[11px] text-muted sm:block">Migration Analysis &amp; Reporting</span>
+          </span>
+        </Link>
 
-          {/* Hamburger Menu */}
-          <div className="md:hidden">
-            <button
-              onClick={() => setIsMenuOpen(!isMenuOpen)}
-              className="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 focus:outline-none"
-            >
-              {isMenuOpen ? <FaTimes size={24} /> : <FaBars size={24} />}
-            </button>
-          </div>
+        <nav className="hidden items-center gap-6 md:flex" aria-label="Main">
+          {NAV.map(({ to, label, icon: Icon, end }) => (
+            <NavLink key={to} to={to} end={end} className={linkClass}>
+              <Icon size={16} />
+              {label}
+            </NavLink>
+          ))}
+        </nav>
 
-           <div
-            className={`flex-1 md:flex md:items-center gap-6 ${
-              isMenuOpen ? 'block' : 'hidden'
-            } md:block overflow-x-auto`}
+        <div className="ml-auto flex items-center gap-2">
+          {enterprise && (
+            <span className="hidden items-center gap-1.5 rounded-full border border-line bg-subtle px-2.5 py-1 text-xs text-muted lg:inline-flex"
+              title="GitHub enterprise this instance tracks">
+              <span className="h-1.5 w-1.5 rounded-full bg-success" />
+              {enterprise}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={toggleDarkMode}
+            className="btn-ghost h-8 w-8 px-0"
+            aria-label={isDarkMode ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={isDarkMode ? 'Light theme' : 'Dark theme'}
           >
-            {/* Centered Links */}
-            <div className="flex flex-wrap items-center justify-center flex-1 gap-4">
-              <Link
-                to="/"
-                className={`text-base px-3 py-2 rounded-md flex items-center gap-2 transition whitespace-nowrap ${isActive(
-                  '/'
-                )}`}
-              >
-                <FaChartBar /> Dashboard
-              </Link>
-              <Link
-                to="/reporting"
-                className={`text-base px-3 py-2 rounded-md flex items-center gap-2 transition whitespace-nowrap ${isActive(
-                  '/reporting'
-                )}`}
-              >
-                <FileIcon size={16} /> Reports
-              </Link>
-            </div>
-          
-            {/* Right-Aligned Settings Link */}
-            <div className="ml-auto">
-              <Link
-                to="/settings"
-                className={`text-base px-3 py-2 rounded-md flex items-center gap-2 transition whitespace-nowrap ${isActive(
-                  '/settings'
-                )}`}
-              >
-                <GearIcon size={16} /> Settings
-              </Link>
-            </div>
-          </div>
+            {isDarkMode ? <SunIcon size={16} /> : <MoonIcon size={16} />}
+          </button>
+          <button
+            type="button"
+            className="btn-ghost h-8 w-8 px-0 md:hidden"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            aria-label="Toggle navigation"
+          >
+            {open ? <XIcon size={16} /> : <ThreeBarsIcon size={16} />}
+          </button>
         </div>
       </div>
-    </nav>
+
+      {open && (
+        <nav className="border-t border-line px-4 py-2 md:hidden" aria-label="Main mobile">
+          {NAV.map(({ to, label, icon: Icon, end }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              className={({ isActive }) =>
+                `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium ${isActive ? 'bg-subtle text-fg' : 'text-muted'}`
+              }
+            >
+              <Icon size={16} />
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+      )}
+    </header>
   );
 };
 

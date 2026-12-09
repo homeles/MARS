@@ -3,8 +3,12 @@ import { useQuery, useMutation, useSubscription } from '@apollo/client';
 import { logger } from '../utils/logger';
 import { gql } from '@apollo/client';
 import SyncProgress from '../components/SyncProgress';
-// Using dynamic import for SyncHistoryTable to avoid module resolution issues
-const SyncHistoryTable = React.lazy(() => import('../components/SyncHistoryTable'));
+import SyncHistoryTable from '../components/SyncHistoryTable';
+import { Card, Alert, Skeleton, EmptyState } from '../components/ui';
+import { formatDateTime, formatRelative } from '../utils/format';
+import {
+  SyncIcon, ShieldCheckIcon, OrganizationIcon, CheckCircleIcon, XCircleIcon, KeyIcon, ClockIcon, LinkExternalIcon, AlertIcon, InfoIcon,
+} from '@primer/octicons-react';
 
 const SYNC_MIGRATIONS = gql`
   mutation SyncMigrations($enterpriseName: String!, $token: String!, $selectedOrganizations: [String!]) {
@@ -144,7 +148,16 @@ const UPDATE_CRON_CONFIG = gql`
 interface AccessStatus {
   orgLogin: string;
   hasAccess: boolean;
+  errorMessage?: string | null;
+  lastChecked?: string | null;
 }
+
+const CRON_PRESETS: Array<{ label: string; expr: string }> = [
+  { label: 'Every hour', expr: '0 * * * *' },
+  { label: 'Every 6 hours', expr: '0 */6 * * *' },
+  { label: 'Daily at midnight', expr: '0 0 * * *' },
+  { label: 'Weekdays at 8:00', expr: '0 8 * * 1-5' },
+];
 
 interface LogData {
   error: string;
@@ -262,7 +275,7 @@ export const Settings: React.FC = () => {
     }
   }, [syncHistoriesData, selectedOrgs.length]);
 
-  const organizations = organizationsData?.enterprise?.organizations?.nodes?.map((node: { login: string }) => node.login) || [];
+  const listedOrgs: string[] = organizationsData?.enterprise?.organizations?.nodes?.map((node: { login: string }) => node.login) || [];
 
   const { data: accessData, refetch: refetchAccess } = useQuery(GET_ORG_ACCESS_STATUS, {
     variables: { enterpriseName: selectedEnterprise },
@@ -270,6 +283,8 @@ export const Settings: React.FC = () => {
   });
 
   const accessStatuses: AccessStatus[] = accessData?.orgAccessStatus || [];
+  // If the enterprise org list can't be loaded, fall back to the orgs from the last access check.
+  const organizations: string[] = listedOrgs.length ? listedOrgs : accessStatuses.map((a) => a.orgLogin);
 
   // Add subscription with improved error handling and logging
   useSubscription(
@@ -371,8 +386,13 @@ export const Settings: React.FC = () => {
       
       // Initialize progress for selected organizations
       // ...existing code...
-      const initialProgress = selectedOrgs.length > 0 
-        ? selectedOrgs.map(org => ({
+      // Skip organizations the last access check marked as inaccessible.
+      const checkedAccess: AccessStatus[] = accessData?.orgAccessStatus || [];
+      const orgsToSync = checkedAccess.length
+        ? selectedOrgs.filter((o) => checkedAccess.some((a) => a.orgLogin === o && a.hasAccess))
+        : selectedOrgs;
+      const initialProgress = orgsToSync.length > 0 
+        ? orgsToSync.map(org => ({
             organizationName: org,
             totalPages: 0,
             currentPage: 0,
@@ -392,7 +412,7 @@ export const Settings: React.FC = () => {
         variables: {
           enterpriseName: selectedEnterprise,
           token: accessToken,
-          selectedOrganizations: selectedOrgs.length > 0 ? selectedOrgs : null
+          selectedOrganizations: orgsToSync.length > 0 ? orgsToSync : null
         }
       });
 
@@ -434,253 +454,239 @@ export const Settings: React.FC = () => {
     }
   };
 
-  return (
-    
-    <div>
-        <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-6 mt-6">
-        <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">About Repository Migrations</h2>
-        <p className="text-gray-600 dark:text-gray-300 mb-4">
-          This tool helps you monitor GitHub repository migrations across your enterprise organizations. 
-          It uses GitHub's GraphQL API to fetch real-time migration status information.
-        </p>
-        <p className="text-gray-600 dark:text-gray-300">
-          For more information about repository migrations, visit the{' '}
-          <a 
-            href="https://docs.github.com/en/migrations/using-github-enterprise-importer/understanding-github-enterprise-importer/about-github-enterprise-importer" 
-            target="_blank" 
-            rel="noopener noreferrer"
-            className="text-primary-600 hover:text-primary-800 dark:text-primary-400 dark:hover:text-primary-300"
-          >
-            GitHub Enterprise Importer documentation
-          </a>.
-        </p>
+  const accessible = accessStatuses.filter((s) => s.hasAccess).map((s) => s.orgLogin);
+  const accessChecked = accessStatuses.length > 0;
+  /** Selected orgs minus any the last access check marked inaccessible. */
+  const syncableOrgs = accessChecked ? selectedOrgs.filter((o) => accessible.includes(o)) : selectedOrgs;
+  const lastChecked = accessStatuses.map((s) => s.lastChecked).filter(Boolean).sort().pop();
+  const allSelected = accessible.length > 0 && accessible.every((o) => selectedOrgs.includes(o));
+  const histories = syncHistoriesData?.syncHistories || [];
+  const lastSync = histories[0];
+  const cron = cronConfigData?.cronConfig;
+
+  const Step: React.FC<{ n: number; done?: boolean; title: string; children?: React.ReactNode }> = ({ n, done, title, children }) => (
+    <li className="flex gap-3">
+      <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+        done ? 'bg-success/15 text-success' : 'bg-subtle text-muted ring-1 ring-line'}`}>
+        {done ? <CheckCircleIcon size={14} /> : n}
+      </span>
+      <div className="min-w-0">
+        <p className="text-sm font-medium">{title}</p>
+        {children && <div className="mt-0.5 text-xs text-muted">{children}</div>}
       </div>
-      <br />
-      <h1 className="text-2xl font-bold text-gray-800 dark:text-gray-100 mb-6">Settings</h1>
-      
-      <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
-        <div className="flex justify-between items-center mb-6">
-          <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100">Environment Configuration</h2>
-          <div className="flex gap-4">
-            <button
-              onClick={checkOrgAccess}
-              disabled={checkingAccess || !accessToken}
-              className={`px-4 py-2 rounded-md text-white ${
-                !checkingAccess && accessToken
-                  ? 'bg-blue-600 hover:bg-blue-700'
-                  : 'bg-gray-400 cursor-not-allowed'
-              }`}
-            >
-              {checkingAccess ? 'Checking Access...' : 'Refresh Permissions'}
-            </button>
-            <button
-              onClick={handleSync}
-              disabled={!accessToken || syncing || selectedOrgs.length === 0}
-              className={`px-4 py-2 rounded-md text-white ${
-                accessToken && !syncing && selectedOrgs.length > 0
-                  ? 'bg-primary-600 hover:bg-primary-700'
-                  : 'bg-gray-400 cursor-not-allowed'
-              }`}
-            >
-              {syncing ? 'Syncing...' : 'Sync Selected Organizations'}
-            </button>
-          </div>
+    </li>
+  );
+
+  return (
+    <>
+      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+          <p className="mt-1 text-sm text-muted">Choose which organizations MARS tracks, sync them, and schedule automatic syncs.</p>
+        </div>
+        <a
+          href="https://docs.github.com/en/migrations/using-github-enterprise-importer/understanding-github-enterprise-importer/about-github-enterprise-importer"
+          target="_blank" rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 text-sm text-muted hover:text-accent"
+        >
+          About GitHub Enterprise Importer <LinkExternalIcon size={12} />
+        </a>
+      </div>
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3 [&>*]:min-w-0">
+        {/* Left: connection + checklist */}
+        <div className="space-y-6">
+          <Card title="Connection">
+            <dl className="space-y-4">
+              <div>
+                <dt className="label">Enterprise</dt>
+                <dd className="mt-1 text-sm font-medium">{selectedEnterprise || <span className="text-danger">Not configured</span>}</dd>
+              </div>
+              <div>
+                <dt className="label">GitHub token</dt>
+                <dd className={`mt-1 inline-flex items-center gap-1.5 text-sm ${accessToken ? 'text-success' : 'text-danger'}`}>
+                  {accessToken ? <><KeyIcon size={14} /> Configured</> : <><XCircleIcon size={14} /> Missing</>}
+                </dd>
+              </div>
+              <div>
+                <dt className="label">Last sync</dt>
+                <dd className="mt-1 text-sm">
+                  {lastSync ? <span title={formatDateTime(lastSync.startTime)}>{formatRelative(lastSync.startTime)} · <span className="capitalize">{lastSync.status.replace('-', ' ')}</span></span>
+                    : <span className="text-muted">Never</span>}
+                </dd>
+              </div>
+            </dl>
+            {!accessToken && (
+              <div className="mt-4">
+                <Alert tone="warning" title="No token">Set <code className="font-mono">GITHUB_TOKEN</code> in the server's <code className="font-mono">.env</code> and restart. It needs the <code className="font-mono">repo</code>, <code className="font-mono">admin:org</code>, <code className="font-mono">workflow</code> and <code className="font-mono">read:enterprise</code> scopes.</Alert>
+              </div>
+            )}
+          </Card>
+
+          <Card title="Getting started">
+            <ol className="space-y-4">
+              <Step n={1} done={!!accessToken && !!selectedEnterprise} title="Connect to your enterprise">Token and enterprise come from the server configuration.</Step>
+              <Step n={2} done={accessChecked} title="Check organization access">Finds the organizations whose migrations this token can read.</Step>
+              <Step n={3} done={syncableOrgs.length > 0} title="Select organizations">Only selected organizations are synced.</Step>
+              <Step n={4} done={histories.some((h: { status: string }) => h.status === 'completed')} title="Run a sync">Imports migration history from GitHub.</Step>
+            </ol>
+          </Card>
         </div>
 
-        {/* Move Sync Progress here, right after the buttons */}
-        {(syncing || syncProgress.length > 0) && (
-          <div className="mb-6 border-t border-gray-200 dark:border-gray-700 pt-6">
-            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">
-              Sync Progress
-            </h3>
-            <div className="space-y-4">
-              {syncProgress.map((progress) => (
-                <SyncProgress
-                  key={progress.organizationName}
-                  {...progress}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-        
-        {syncError && (
-          <div className="mt-4 p-4 bg-red-50 dark:bg-red-900 text-red-600 dark:text-red-300 rounded-md">
-            Error syncing migrations: {syncError.message}
-          </div>
-        )}
-        
-        <div className="space-y-4">
-          <div>
-            <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300">GitHub Token Status</h3>
-            <p className={`mt-1 text-sm ${accessToken ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-              {accessToken ? '✓ Token is configured' : '✗ Token is not configured'}
-            </p>
-          </div>
+        {/* Right: organizations + sync */}
+        <div className="space-y-6 lg:col-span-2">
+          <Card
+            title="Organizations"
+            description={accessChecked
+              ? `${accessible.length} of ${organizations.length || accessStatuses.length} accessible${lastChecked ? ` · checked ${formatRelative(lastChecked)}` : ''}`
+              : 'Check access to see which organizations this token can read.'}
+            actions={
+              <>
+                <button type="button" onClick={checkOrgAccess} disabled={checkingAccess || !accessToken} className="btn-secondary">
+                  <ShieldCheckIcon size={16} className={checkingAccess ? 'animate-pulse' : ''} />
+                  {checkingAccess ? 'Checking…' : 'Check access'}
+                </button>
+                <button type="button" onClick={handleSync} disabled={!accessToken || syncing || syncableOrgs.length === 0} className="btn-primary"
+                  title={syncableOrgs.length === 0 ? 'Select at least one accessible organization' : undefined}>
+                  <SyncIcon size={16} className={syncing ? 'animate-spin' : ''} />
+                  {syncing ? 'Syncing…' : `Sync ${syncableOrgs.length || ''} selected`.trim()}
+                </button>
+              </>
+            }
+            bodyClassName="p-0"
+          >
+            {syncError && <div className="border-b border-line p-4"><Alert title="Sync failed">{syncError.message}</Alert></div>}
 
-          <div>
-            <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300">Enterprise Name</h3>
-            <p className={`mt-1 text-sm ${selectedEnterprise ? 'text-gray-900 dark:text-gray-100' : 'text-red-600 dark:text-red-400'}`}>
-              {selectedEnterprise || 'Not configured'}
-            </p>
-          </div>
-
-          <div className="mt-6">
-            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">Organizations</h3>
-            
-            {orgsLoading ? (
-              <div className="text-sm text-gray-500 dark:text-gray-400">
-                Loading organizations...
-              </div>
-            ) : orgsError ? (
-              <div className="text-sm text-red-600 dark:text-red-400">
-                Error: {orgsError.message}
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {/* Select All Checkbox */}
-                <div className="flex items-center mb-4">
-                  <input
-                    type="checkbox"
-                    id="selectAll"
-                    className="rounded border-gray-300 text-primary-600 focus:ring-primary-500 h-4 w-4"
-                    checked={selectedOrgs.length === accessStatuses.filter(status => status.hasAccess).length}
-                    onChange={(e) => toggleAllOrgs(e.target.checked)}
-                  />
-                  <label htmlFor="selectAll" className="ml-2 text-sm text-gray-700 dark:text-gray-300">
-                    Select All Organizations
-                  </label>
-                </div>
-                
-                {/* Organization List */}
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {organizations.map((org: string) => {
-                    const status = accessStatuses.find(s => s.orgLogin === org);
-                    const hasAccess = status?.hasAccess ?? false;
-                    
-                    return (
-                      <div key={org} className="flex items-center space-x-3">
-                        <input
-                          type="checkbox"
-                          id={`org-${org}`}
-                          className="rounded border-gray-300 text-primary-600 focus:ring-primary-500 h-4 w-4"
-                          checked={selectedOrgs.includes(org)}
-                          onChange={(e) => handleOrgSelection(org, e.target.checked)}
-                          disabled={!hasAccess}
-                        />
-                        <label
-                          htmlFor={`org-${org}`}
-                          className={`text-sm ${
-                            hasAccess
-                              ? 'text-gray-700 dark:text-gray-300'
-                              : 'text-gray-400 dark:text-gray-600'
-                          }`}
-                        >
-                          {org}
-                          {!hasAccess && (
-                            <span className="ml-2 text-xs text-red-500">
-                              (No Access)
-                            </span>
-                          )}
-                        </label>
-                      </div>
-                    );
-                  })}
+            {(syncing || syncProgress.length > 0) && (
+              <div className="border-b border-line bg-subtle/50 px-5 py-2">
+                <p className="pt-2 text-xs font-semibold uppercase tracking-wide text-muted">{syncing ? 'Sync in progress' : 'Last sync'}</p>
+                <div className="divide-y divide-line">
+                  {syncProgress.map((p) => <SyncProgress key={p.organizationName} {...p} />)}
                 </div>
               </div>
             )}
-          </div>
-        </div>
-      </div>
 
-      {/* Add Cron Configuration Section */}
-      <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-6 mt-6">
-        <div className="flex justify-between items-center mb-6">
-          <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100">Automated Sync Configuration</h2>
-        </div>
+            {orgsError && (
+              <div className="border-b border-line p-4">
+                <Alert tone="warning" title="Couldn't load the enterprise's organization list">
+                  {orgsError.message}.{organizations.length ? ' Showing organizations from the last access check.' : ''}
+                </Alert>
+              </div>
+            )}
+            {orgsLoading && organizations.length === 0 ? (
+              <div className="grid gap-3 p-5 sm:grid-cols-2">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
+            ) : organizations.length === 0 ? (
+              orgsError ? (
+                <EmptyState icon={<OrganizationIcon size={24} />} title="Organizations unavailable"
+                  description="Fix the token problem above, then use Check access to load this enterprise's organizations." />
+              ) : (
+                <EmptyState icon={<OrganizationIcon size={24} />} title="No organizations found" description="The token can't see any organizations in this enterprise." />
+              )
+            ) : (
+              <>
+                <div className="flex items-center justify-between border-b border-line px-5 py-2.5">
+                  <label className="inline-flex items-center gap-2 text-sm">
+                    <input type="checkbox" className="h-4 w-4 rounded border-line text-accent focus:ring-accent/40"
+                      checked={allSelected} disabled={accessible.length === 0}
+                      onChange={(e) => toggleAllOrgs(e.target.checked)} />
+                    Select all accessible
+                  </label>
+                  <span className="text-xs text-muted">{syncableOrgs.length} selected</span>
+                </div>
+                <ul className="grid sm:grid-cols-2">
+                  {organizations.map((org: string, i: number) => {
+                    const status = accessStatuses.find((s) => s.orgLogin === org);
+                    const hasAccess = status?.hasAccess ?? false;
+                    const checked = selectedOrgs.includes(org) && (hasAccess || !accessChecked);
+                    return (
+                      <li key={org} className={`border-line ${i > 0 ? 'border-t' : ''} ${i === 1 ? 'sm:border-t-0' : ''} ${i % 2 === 1 ? 'sm:border-l' : ''}`}>
+                        <label className={`flex items-center gap-3 px-5 py-3 ${hasAccess ? 'cursor-pointer hover:bg-subtle' : 'cursor-not-allowed'}`}
+                          title={!hasAccess ? (status?.errorMessage || (accessChecked ? 'This token cannot read migrations here.' : 'Check access first.')) : undefined}>
+                          <input type="checkbox" className="h-4 w-4 rounded border-line text-accent focus:ring-accent/40"
+                            checked={checked} disabled={!hasAccess}
+                            onChange={(e) => handleOrgSelection(org, e.target.checked)} />
+                          <span className={`min-w-0 flex-1 truncate text-sm ${hasAccess ? 'font-medium' : 'text-muted'}`}>{org}</span>
+                          {status ? (
+                            hasAccess ? <CheckCircleIcon size={14} className="text-success" aria-label="Accessible" />
+                              : <span className="inline-flex items-center gap-1 text-xs text-muted"><XCircleIcon size={14} className="text-danger" />No access</span>
+                          ) : (
+                            <span className="text-xs text-muted">Unchecked</span>
+                          )}
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {accessChecked && accessible.length < organizations.length && (
+                  <p className="flex items-start gap-2 border-t border-line px-5 py-3 text-xs text-muted">
+                    <InfoIcon size={14} className="mt-px shrink-0" />
+                    No access usually means the token's user isn't an owner (or migrator) of that organization, or the organization uses SAML SSO and the token isn't authorized for it.
+                  </p>
+                )}
+              </>
+            )}
+          </Card>
 
-        <div className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-              Cron Schedule
-            </label>
-            <div className="mt-1">
-              <input
-                type="text"
-                value={cronSchedule}
-                onChange={(e) => setCronSchedule(e.target.value)}
-                placeholder="0 0 * * *"
-                className="shadow-sm focus:ring-primary-500 focus:border-primary-500 block w-60 sm:text-sm border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 rounded-md font-mono"
-              />
-              <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                Format: minute hour day month weekday (e.g., "0 0 * * *" for daily at midnight)
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center">
-            <input
-              type="checkbox"
-              id="cronEnabled"
-              checked={cronEnabled}
-              onChange={(e) => setCronEnabled(e.target.checked)}
-              className="h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded"
-            />
-            <label htmlFor="cronEnabled" className="ml-2 block text-sm text-gray-900 dark:text-gray-100">
-              Enable automated sync
-            </label>
-          </div>
-
-          {cronConfigData?.cronConfig && (
-            <div className="text-sm text-gray-600 dark:text-gray-400">
-              {cronConfigData.cronConfig.lastRun && (
-                <p>Last run: {new Date(cronConfigData.cronConfig.lastRun).toLocaleString()}</p>
-              )}
-              {cronConfigData.cronConfig.nextRun && (
-                <p>Next run: {new Date(cronConfigData.cronConfig.nextRun).toLocaleString()}</p>
-              )}
-            </div>
-          )}
-
-          <div className="pt-4">
-            <button
-              onClick={handleCronUpdate}
-              disabled={!selectedEnterprise || updatingCron}
-              className={`px-4 py-2 rounded-md text-white ${
-                selectedEnterprise
-                  ? 'bg-primary-600 hover:bg-primary-700'
-                  : 'bg-gray-400 cursor-not-allowed'
-              }`}
-            >
-              {updatingCron ? 'Updating Cron...' : 'Save Cron Configuration'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Add Sync History Section */}
-      <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-6 mt-6">
-        <div className="flex justify-between items-center mb-6">
-          <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100">Migration Sync History</h2>
-          <button 
-            onClick={() => refetchSyncHistories()} 
-            className="px-3 py-1 text-sm rounded-md text-white bg-blue-600 hover:bg-blue-700"
+          <Card
+            title="Automatic sync"
+            description={cron?.enabled
+              ? <>Enabled · next run {cron.nextRun ? <span title={formatDateTime(cron.nextRun)}>{formatRelative(cron.nextRun)}</span> : 'not scheduled'}</>
+              : 'Off. Syncs run only when you start them.'}
+            actions={
+              <button type="button" onClick={handleCronUpdate} disabled={!selectedEnterprise || updatingCron} className="btn-primary">
+                {updatingCron ? 'Saving…' : 'Save'}
+              </button>
+            }
           >
-            Refresh
-          </button>
-        </div>
-        
-        <div className="mt-4">
-          <SyncHistoryTable 
-            syncHistories={syncHistoriesData?.syncHistories || []}
-            loading={syncHistoriesLoading}
-            error={syncHistoriesError}
-          />
+            <div className="space-y-4">
+              <label className="flex items-start gap-3">
+                <input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-line text-accent focus:ring-accent/40"
+                  checked={cronEnabled} onChange={(e) => setCronEnabled(e.target.checked)} />
+                <span>
+                  <span className="text-sm font-medium">Sync on a schedule</span>
+                  <span className="block text-xs text-muted">Re-syncs the organizations from the last successful sync. Shorter intervals give more accurate durations.</span>
+                </span>
+              </label>
+              <div className={cronEnabled ? '' : 'pointer-events-none opacity-50'}>
+                <p className="label mb-2">Frequency</p>
+                <div className="flex flex-wrap gap-2">
+                  {CRON_PRESETS.map((p) => (
+                    <button key={p.expr} type="button" onClick={() => setCronSchedule(p.expr)}
+                      className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                        cronSchedule === p.expr ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted hover:text-fg'}`}>
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-3 flex items-center gap-2">
+                  <ClockIcon size={14} className="text-muted" />
+                  <input type="text" value={cronSchedule} onChange={(e) => setCronSchedule(e.target.value)}
+                    className="input w-44 font-mono" aria-label="Cron expression" placeholder="0 0 * * *" />
+                  <span className="text-xs text-muted">cron: minute hour day month weekday (server time)</span>
+                </div>
+              </div>
+              {cron?.lastRun && <p className="text-xs text-muted">Last scheduled run {formatRelative(cron.lastRun)}</p>}
+            </div>
+          </Card>
+
+          <Card
+            title="Sync history"
+            actions={<button type="button" onClick={() => refetchSyncHistories()} className="btn-ghost h-8"><SyncIcon size={14} /> Refresh</button>}
+            bodyClassName="p-0"
+          >
+            <SyncHistoryTable
+              syncHistories={histories}
+              loading={syncHistoriesLoading}
+              error={syncHistoriesError}
+            />
+          </Card>
+
+          {!accessToken && (
+            <p className="flex items-center gap-2 text-xs text-muted"><AlertIcon size={14} /> Actions are disabled until a token is configured.</p>
+          )}
         </div>
       </div>
-
-    
-    </div>
+    </>
   );
 };
 

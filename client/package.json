@@ -29,7 +29,6 @@
     "react": "^19.3.1",
     "react-chartjs-2": "^5.3.1",
     "react-dom": "^19.3.1",
-    "react-icons": "^5.7.0",
     "react-router-dom": "^7.18.7",
     "typescript": "^5.9.3",
     "vite": "^6.4.6"
