@@ -47,9 +47,12 @@ export function recordRateLimit(headers: Record<string, unknown> | undefined, no
     observedAt: now.toISOString(),
   };
 
-  // Responses can arrive out of order; keep the lowest "remaining" within the same reset window.
+  // GitHub can answer one token from two backends whose windows reset a few
+  // seconds apart (seen: 4,975 left resetting 23:39:04 interleaved with 4,994
+  // left resetting 23:38:52). Keep the most conservative reading until its
+  // window has reset, so the number never jumps up mid-window.
   const prev = snapshots.get(snap.resource);
-  if (prev && prev.resetAt === snap.resetAt && prev.remaining < snap.remaining) {
+  if (prev && Date.parse(prev.resetAt) > now.getTime() && prev.remaining < snap.remaining) {
     prev.observedAt = snap.observedAt;
     return prev;
   }

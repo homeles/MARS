@@ -381,6 +381,21 @@ describe('API quota', () => {
     expect(getRateLimit('graphql')!.remaining).toBe(4000);
   });
 
+  it('keeps the lower reading when GitHub reports two windows a few seconds apart', () => {
+    // Real responses for one token: 4,975 left resetting at :04, then 4,994 left resetting at :52 (12 s earlier).
+    const now = new Date('2100-01-01T00:00:00Z');
+    const h = (remaining: number, reset: string) => ({ 'x-ratelimit-limit': '5000', 'x-ratelimit-remaining': String(remaining), 'x-ratelimit-reset': String(Date.parse(reset) / 1000), 'x-ratelimit-resource': 'graphql' });
+    recordRateLimit(h(4975, '2100-01-01T00:39:04Z'), now);
+    recordRateLimit(h(4994, '2100-01-01T00:38:52Z'), now);
+
+    expect(getRateLimit('graphql', now)!.remaining).toBe(4975);
+
+    // Once that window has reset, a fresh reading replaces it.
+    const later = new Date('2100-01-01T00:39:10Z');
+    recordRateLimit(h(4999, '2100-01-01T01:39:09Z'), later);
+    expect(getRateLimit('graphql', later)!.remaining).toBe(4999);
+  });
+
   it('reports a window that has already reset as full', () => {
     recordRateLimit({ 'x-ratelimit-limit': '5000', 'x-ratelimit-remaining': '10', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) - 5), 'x-ratelimit-resource': 'graphql' });
 
