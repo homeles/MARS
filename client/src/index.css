@@ -95,7 +95,10 @@
     @apply text-xs font-medium uppercase tracking-wide text-muted;
   }
 
-  .table-head th {
+  /* :where() keeps the default left alignment at zero specificity, so a
+     text-right utility on a numeric column's header wins and lines up with
+     its right-aligned cells. */
+  :where(.table-head) th {
     @apply bg-subtle px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-muted
            border-b border-line whitespace-nowrap;
   }

@@ -48,11 +48,12 @@ labelled `CHARACTERIZATION:` with an explanation. Known issues pinned so far:
 | `duration` | Measured as `now - createdAt` *at sync time*, so it records polling lag rather than migration time, and inflates `averageDuration`. |
 | `allMigrations` search | The term is interpolated into `$regex` unescaped: metacharacters are interpreted and a malformed pattern such as `(` throws. |
 | `allMigrations` pagination | `pageSize: -1` against an empty collection yields `totalPages`/`currentPage` of `NaN`. Through GraphQL, `Int!` cannot serialize `NaN`, so the whole field errors on an empty install. |
-| `syncMigrations` duration | A migration first seen as `SUCCEEDED` gets `duration = sync time - createdAt`, so the value grows with the polling interval. |
-| `syncMigrations` re-sync | `warningsCount` and `failureReason` are only refreshed when `state` changes. |
+| `syncMigrations` duration | A migration first seen as `SUCCEEDED` gets `duration = sync time - createdAt`, so the value grows with the polling interval. The watcher (checks every 60 s) and the migration log's real run time narrow this, but the initial value is still an upper bound. |
 | `syncMigrations` errors | An org whose query fails is reported in `progress[].error`, but the `SyncHistory` is still `completed` and the error is not persisted. |
 | CSV export | Fields are quoted, so an embedded newline stays inside its quoted field (valid RFC 4180). Line-based parsers such as `split('\n')` still break the record across physical lines. Values starting with `=`, `+`, `-` or `@` are not neutralized (CSV formula injection). |
 | `formatDate` | Numeric epoch timestamps are *not* parsed; they are echoed back as strings. ISO-looking strings are returned unnormalised. |
+
+Fixed since: `syncMigrations` re-sync used to refresh `warningsCount` and `failureReason` only when `state` changed (fixed with the watcher; see `syncMigrations.test.ts`).
 
 **Do not "fix" a failing test to make a change pass.** Change it deliberately,
 and call the behavioural change out in the pull request.

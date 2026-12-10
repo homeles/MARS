@@ -17,7 +17,12 @@ import {
 } from '../utils/resolverUtils';
 import { stopCronJob, scheduleCronJob, calculateNextRun } from '../utils/cronManager';
 import { MigrationLog } from '../models/MigrationLog';
-import { captureLogDuringSync, getMigrationLog } from '../utils/migrationLogs';
+import { getMigrationLog } from '../utils/migrationLogs';
+import { GithubMigration, IN_FLIGHT_STATES, MIGRATIONS_CHANGED, MigrationsChangedPayload, publishMigrationsChanged, storeMigration } from '../utils/migrationStore';
+import { getRateLimits, RATE_LIMIT_UPDATED, refreshRateLimit } from '../utils/rateLimit';
+import { beginFullSync, endFullSync, isFullSyncRunning, waitForTick } from '../utils/syncLock';
+import { getTrackedOrganizations, setTrackedOrganizations } from '../utils/trackedOrgs';
+import { checkNow, getWatcherStatus, nudgeWatcher, startWatcher, stopWatcher, WATCHER_STATUS_UPDATED } from '../utils/watcher';
 import { summarizeMigrationLog } from '../utils/migrationLogParser';
 
 // GraphQL pagination and order types
@@ -283,68 +288,18 @@ async function fetchOrganizationMigrations(orgLogin: string, token: string): Pro
   return { migrations: allMigrations, totalPages: currentPage - 1 };
 }
 
-async function processMigration(migration: any, enterpriseName: string, orgLogin: string) {
-  const doc = await upsertMigration(migration, enterpriseName, orgLogin);
-  // Download the log now: GitHub's link only lasts 24h after the migration ends.
-  await captureLogDuringSync(doc, migration.migrationLogUrl);
-}
-
-async function upsertMigration(migration: any, enterpriseName: string, orgLogin: string): Promise<IRepositoryMigration> {
-  try {
-    const createdAtDate = new Date(migration.createdAt);
-    if (isNaN(createdAtDate.getTime())) {
-      console.error('Invalid createdAt date:', {
-        migrationId: migration.id,
-        createdAt: migration.createdAt
-      });
-      throw new Error(`Invalid createdAt date: ${migration.createdAt}`);
-    }
-
-    // Find existing migration
-    const existingMigration = await RepositoryMigration.findOne({ githubId: migration.id });
-    if (existingMigration) {
-      // If it exists, only update if the state has changed
-      if (existingMigration.state !== migration.state) {
-        existingMigration.state = migration.state;
-        existingMigration.warningsCount = migration.warningsCount;
-        existingMigration.failureReason = migration.failureReason;
-        existingMigration.migrationSource = migration.migrationSource;
-        
-        // Calculate duration if the state changed to SUCCEEDED
-        if (migration.state === MigrationState.SUCCEEDED) {
-          const now = new Date();
-          existingMigration.duration = now.getTime() - createdAtDate.getTime();
-        }
-        
-        await existingMigration.save();
-      }
-      return existingMigration;
-    } else {
-      // Create new migration with original GitHub timestamp
-      return await RepositoryMigration.create({
-        githubId: migration.id,
-        databaseId: migration.databaseId,
-        sourceUrl: migration.sourceUrl,
-        state: migration.state,
-        warningsCount: migration.warningsCount,
-        failureReason: migration.failureReason,
-        createdAt: createdAtDate,
-        repositoryName: migration.repositoryName,
-        enterpriseName: enterpriseName,
-        organizationName: orgLogin,
-        migrationSource: migration.migrationSource,
-        duration: migration.state === MigrationState.SUCCEEDED ? (new Date().getTime() - createdAtDate.getTime()) : undefined
-      });
-    }
-  } catch (error) {
-    console.error('Error processing migration:', {
-      error: error instanceof Error ? error.message : 'Unknown error',
-      migrationId: migration.id,
-      createdAt: migration.createdAt
-    });
-    throw error;
+/** Stores one migration from a sync page (shared with the watcher) and counts changes for the UI. */
+async function processMigration(migration: any, enterpriseName: string, orgLogin: string, changes?: SyncChanges) {
+  const { doc, result, previousState } = await storeMigration(migration as GithubMigration, enterpriseName, orgLogin);
+  if (!changes) return;
+  if (result === 'created') changes.created++;
+  if (result === 'updated') changes.updated++;
+  if (result !== 'unchanged' && previousState !== doc.state && changes.changed.length < 50) {
+    changes.changed.push({ id: doc._id.toString(), repositoryName: doc.repositoryName, organizationName: doc.organizationName, from: previousState, to: doc.state });
   }
 }
+
+interface SyncChanges { created: number; updated: number; changed: MigrationsChangedPayload['changed'] }
 
 async function fetchMigrationsPage(orgLogin: string, token: string, cursor: string | null) {
   const query = `
@@ -783,6 +738,23 @@ export const resolvers = {
       };
     },
 
+    rateLimit: async (_: unknown, __: unknown, { token }: ResolverContext) => {
+      const known = getRateLimits();
+      if (known.length) return known;
+      return refreshRateLimit(process.env.GITHUB_TOKEN || token || '');
+    },
+
+    watcherStatus: async (_: unknown, { enterpriseName }: { enterpriseName: string }) => {
+      const status = getWatcherStatus(enterpriseName);
+      // Count live: a full sync or a delete may have changed it since the last check.
+      const inFlight = await RepositoryMigration.countDocuments({ enterpriseName, state: { $in: IN_FLIGHT_STATES } });
+      return { ...status, inFlight, fullSyncRunning: isFullSyncRunning(enterpriseName) };
+    },
+
+    trackedOrganizations: async (_: unknown, { enterpriseName }: { enterpriseName: string }) => {
+      return getTrackedOrganizations(enterpriseName);
+    },
+
     cronConfig: async (_: unknown, { enterpriseName }: { enterpriseName: string }) => {
       try {
         const config = await CronConfig.findOne({ enterpriseName });
@@ -790,6 +762,9 @@ export const resolvers = {
         
         return {
           ...config.toObject(),
+          watchEnabled: config.watchEnabled !== false,
+          watchIntervalSeconds: config.watchIntervalSeconds ?? 60,
+          trackedOrganizations: config.trackedOrganizations ?? [],
           lastRun: config.lastRun?.toISOString(),
           nextRun: config.nextRun?.toISOString(),
           createdAt: config.createdAt.toISOString(),
@@ -813,8 +788,23 @@ export const resolvers = {
         throw new Error('Failed to delete migration');
       }
     },
-    syncMigrations: async (_: any, { enterpriseName, token, selectedOrganizations }: { enterpriseName: string, token: string, selectedOrganizations?: string[] }) => {
+    syncMigrations: async (
+      _: any,
+      { enterpriseName, token, selectedOrganizations }: { enterpriseName: string, token: string, selectedOrganizations?: string[] },
+      ctx?: { scheduled?: boolean },
+    ) => {
+      // One full sync at a time per enterprise (cron + button, or a cron run that outlasts its interval).
+      if (!beginFullSync(enterpriseName)) {
+        return { success: false, message: 'A sync is already running for this enterprise.', progress: [] };
+      }
+      const changes: SyncChanges = { created: 0, updated: 0, changed: [] };
       try {
+        // Let a running watcher check finish so the two never write the same migration at once.
+        await waitForTick(enterpriseName);
+        // A manual sync with an explicit selection becomes the tracked list for the watcher and the schedule.
+        if (selectedOrganizations && selectedOrganizations.length > 0 && !ctx?.scheduled) {
+          await setTrackedOrganizations(enterpriseName, selectedOrganizations);
+        }
         console.log(`[Sync] Starting migration sync for enterprise: ${enterpriseName}`);
         
         // Fetch organizations
@@ -914,7 +904,7 @@ export const resolvers = {
             // Process migrations from initial request
             if (initialResult.migrations.length > 0) {
               for (const migration of initialResult.migrations) {
-                await processMigration(migration, enterpriseName, org.login);
+                await processMigration(migration, enterpriseName, org.login, changes);
               }
             }
             
@@ -1017,7 +1007,7 @@ export const resolvers = {
                   // Process this batch
                   for (let j = i; j < end; j++) {
                     const migration = result.migrations[j];
-                    await processMigration(migration, enterpriseName, org.login);
+                    await processMigration(migration, enterpriseName, org.login, changes);
                     processedCount++;
                   }
                   
@@ -1129,7 +1119,34 @@ export const resolvers = {
           message: error instanceof Error ? error.message : 'An unknown error occurred',
           progress: [] 
         };
+      } finally {
+        endFullSync(enterpriseName);
+        publishMigrationsChanged({ enterpriseName, ...changes });
+        await nudgeWatcher(enterpriseName).catch(() => undefined);
       }
+    },
+
+    setTrackedOrganizations: async (_: unknown, { enterpriseName, organizations }: { enterpriseName: string; organizations: string[] }) => {
+      return setTrackedOrganizations(enterpriseName, organizations);
+    },
+
+    updateWatcherConfig: async (
+      _: unknown,
+      { enterpriseName, enabled, intervalSeconds }: { enterpriseName: string; enabled: boolean; intervalSeconds?: number },
+    ) => {
+      const interval = Math.min(Math.max(Math.round(intervalSeconds ?? 60), 15), 3600);
+      await CronConfig.updateOne(
+        { enterpriseName },
+        { $set: { watchEnabled: enabled, watchIntervalSeconds: interval }, $setOnInsert: { enterpriseName } },
+        { upsert: true, setDefaultsOnInsert: true },
+      );
+      if (enabled) await startWatcher(enterpriseName, process.env.GITHUB_TOKEN || '', interval);
+      else stopWatcher(enterpriseName);
+      return getWatcherStatus(enterpriseName);
+    },
+
+    checkMigrationsNow: async (_: unknown, { enterpriseName }: { enterpriseName: string }) => {
+      return checkNow(enterpriseName);
     },
 
     checkOrgAccess: async (_: unknown, { enterpriseName, token }: { enterpriseName: string; token: string }) => {
@@ -1287,6 +1304,21 @@ export const resolvers = {
   },
 
   Subscription: {
+    migrationsChanged: {
+      subscribe: withFilter(
+        () => pubsub.asyncIterableIterator([MIGRATIONS_CHANGED]),
+        (payload: any, args: { enterpriseName: string } | undefined) => !!payload && !!args && payload.migrationsChanged?.enterpriseName === args.enterpriseName,
+      ),
+    },
+    rateLimitUpdated: {
+      subscribe: () => pubsub.asyncIterableIterator([RATE_LIMIT_UPDATED]),
+    },
+    watcherStatusUpdated: {
+      subscribe: withFilter(
+        () => pubsub.asyncIterableIterator([WATCHER_STATUS_UPDATED]),
+        (payload: any, args: { enterpriseName: string } | undefined) => !!payload && !!args && payload.watcherStatusUpdated?.enterpriseName === args.enterpriseName,
+      ),
+    },
     syncProgressUpdated: {
       subscribe: withFilter(
         // graphql-subscriptions v3 renamed asyncIterator() to asyncIterableIterator()
@@ -1295,7 +1327,6 @@ export const resolvers = {
         },
         function(payload: any, args: { enterpriseName: string } | undefined): boolean {
           if (!payload || !args) return false;
-          console.log('Subscription filter:', payload.enterpriseName, args.enterpriseName);
           return payload.enterpriseName === args.enterpriseName;
         }
       ),

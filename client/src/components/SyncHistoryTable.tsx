@@ -62,8 +62,8 @@ const SyncHistoryTable: React.FC<SyncHistoryTableProps> = ({ syncHistories = [],
             <th>Started</th>
             <th>Status</th>
             <th>Organizations</th>
-            <th className="text-right">Migrations</th>
-            <th className="text-right">Took</th>
+            <th>Migrations</th>
+            <th>Took</th>
           </tr>
         </thead>
         <tbody>
@@ -89,8 +89,8 @@ const SyncHistoryTable: React.FC<SyncHistoryTableProps> = ({ syncHistories = [],
                   </span>
                   <span className="text-xs text-muted">{h.completedOrganizations}/{h.totalOrganizations} completed</span>
                 </td>
-                <td className="text-right tabular-nums">{total.toLocaleString()}</td>
-                <td className="whitespace-nowrap text-right tabular-nums text-muted">{elapsed(h.startTime, h.endTime)}</td>
+                <td className="tabular-nums">{total.toLocaleString()}</td>
+                <td className="whitespace-nowrap tabular-nums text-muted">{elapsed(h.startTime, h.endTime)}</td>
               </tr>
             );
           })}

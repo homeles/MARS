@@ -17,6 +17,7 @@ import { PageHeader, Card, EmptyState, Alert, Skeleton, SegmentBar } from '../co
 import { useTheme } from '../utils/ThemeContext';
 import { formatDuration, formatNumber, formatPercent, formatSourceType, toDate } from '../utils/format';
 import { MigrationState } from '../types';
+import { useLiveMigrations } from '../utils/useLiveMigrations';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, ArcElement, Tooltip, Legend);
 
@@ -91,6 +92,7 @@ const Reporting: React.FC = () => {
   const enterprise = import.meta.env.VITE_GITHUB_ENTERPRISE_NAME || undefined;
   const [range, setRange] = useState<Range>('all');
 
+  useLiveMigrations();
   const { data, loading, error } = useQuery(GET_MIGRATION_METRICS, {
     variables: { enterpriseName: enterprise },
     pollInterval: 60_000,
@@ -254,7 +256,7 @@ const Reporting: React.FC = () => {
         <StatsCard title="Success rate" value={m.successRate === null ? '—' : `${Math.round(m.successRate * 100)}%`} tone="success"
           icon={<CheckCircleIcon size={18} />} loading={loading} hint={`${formatNumber(m.succeeded)} succeeded · ${formatNumber(m.failed)} failed`} />
         <StatsCard title="Median duration" value={formatDuration(m.medianDuration)} tone="info" icon={<ClockIcon size={18} />} loading={loading}
-          hint="Estimated from sync timing" />
+          hint="From migration logs where available" />
         <StatsCard title="Avg warnings" value={m.avgWarnings.toFixed(1)} tone="neutral" icon={<AlertIcon size={18} />} loading={loading}
           hint={`${formatNumber(m.orgRows.length)} organization${m.orgRows.length === 1 ? '' : 's'}`} />
       </div>
@@ -344,11 +346,11 @@ const Reporting: React.FC = () => {
               <thead className="table-head">
                 <tr>
                   <th>Organization</th>
-                  <th className="text-right">Migrations</th>
+                  <th>Migrations</th>
                   <th className="w-40">Outcome</th>
-                  <th className="text-right">Success</th>
-                  <th className="text-right">Median duration</th>
-                  <th className="text-right">Avg warnings</th>
+                  <th>Success</th>
+                  <th>Median duration</th>
+                  <th>Avg warnings</th>
                 </tr>
               </thead>
               <tbody>
@@ -362,7 +364,7 @@ const Reporting: React.FC = () => {
                       <td className="whitespace-nowrap font-medium">
                         <span className="inline-flex items-center gap-2"><OrganizationIcon size={14} className="shrink-0 text-muted" />{org}</span>
                       </td>
-                      <td className="text-right tabular-nums">{formatNumber(o.total)}</td>
+                      <td className="tabular-nums">{formatNumber(o.total)}</td>
                       <td className="min-w-[8rem]">
                         <SegmentBar className="h-2" segments={[
                           { label: 'Succeeded', value: o.s, className: 'bg-success' },
@@ -370,9 +372,9 @@ const Reporting: React.FC = () => {
                           { label: 'Other', value: o.total - o.s - o.f, className: 'bg-info' },
                         ]} />
                       </td>
-                      <td className="text-right tabular-nums">{formatPercent(o.s, fin)}</td>
-                      <td className="text-right tabular-nums text-muted">{formatDuration(median(o.durations))}</td>
-                      <td className="text-right tabular-nums text-muted">{(o.warnings / o.total).toFixed(1)}</td>
+                      <td className="tabular-nums">{formatPercent(o.s, fin)}</td>
+                      <td className="tabular-nums text-muted">{formatDuration(median(o.durations))}</td>
+                      <td className="tabular-nums text-muted">{(o.warnings / o.total).toFixed(1)}</td>
                     </tr>
                   );
                 })}

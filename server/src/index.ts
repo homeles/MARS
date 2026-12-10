@@ -14,8 +14,13 @@ import dotenv from 'dotenv';
 import { merge } from 'lodash';
 import mongoose from 'mongoose';
 import { initializeCronJobs } from './utils/cronManager';
+import { installRateLimitTracking, refreshRateLimit } from './utils/rateLimit';
+import { initializeWatchers } from './utils/watcher';
 
 dotenv.config();
+
+// Read GitHub's quota headers from every API response (shown in the UI header).
+installRateLimitTracking();
 
 // PubSub and channel names now live in ./pubsub so resolvers can be imported
 // without booting the server. Re-exported here to preserve existing imports.
@@ -55,6 +60,10 @@ async function startServer() {
     // Initialize cron jobs after MongoDB connection is established
     await initializeCronJobs();
     logger.info('Initialized cron jobs');
+
+    // Keep in-flight migrations current between full syncs.
+    await initializeWatchers();
+    void refreshRateLimit(process.env.GITHUB_TOKEN || '');
   } catch (error) {
     logger.error('MongoDB connection error:', error);
     throw error;
