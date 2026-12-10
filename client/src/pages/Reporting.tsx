@@ -346,11 +346,11 @@ const Reporting: React.FC = () => {
               <thead className="table-head">
                 <tr>
                   <th>Organization</th>
-                  <th className="text-right">Migrations</th>
+                  <th>Migrations</th>
                   <th className="w-40">Outcome</th>
-                  <th className="text-right">Success</th>
-                  <th className="text-right">Median duration</th>
-                  <th className="text-right">Avg warnings</th>
+                  <th>Success</th>
+                  <th>Median duration</th>
+                  <th>Avg warnings</th>
                 </tr>
               </thead>
               <tbody>
@@ -364,7 +364,7 @@ const Reporting: React.FC = () => {
                       <td className="whitespace-nowrap font-medium">
                         <span className="inline-flex items-center gap-2"><OrganizationIcon size={14} className="shrink-0 text-muted" />{org}</span>
                       </td>
-                      <td className="text-right tabular-nums">{formatNumber(o.total)}</td>
+                      <td className="tabular-nums">{formatNumber(o.total)}</td>
                       <td className="min-w-[8rem]">
                         <SegmentBar className="h-2" segments={[
                           { label: 'Succeeded', value: o.s, className: 'bg-success' },
@@ -372,9 +372,9 @@ const Reporting: React.FC = () => {
                           { label: 'Other', value: o.total - o.s - o.f, className: 'bg-info' },
                         ]} />
                       </td>
-                      <td className="text-right tabular-nums">{formatPercent(o.s, fin)}</td>
-                      <td className="text-right tabular-nums text-muted">{formatDuration(median(o.durations))}</td>
-                      <td className="text-right tabular-nums text-muted">{(o.warnings / o.total).toFixed(1)}</td>
+                      <td className="tabular-nums">{formatPercent(o.s, fin)}</td>
+                      <td className="tabular-nums text-muted">{formatDuration(median(o.durations))}</td>
+                      <td className="tabular-nums text-muted">{(o.warnings / o.total).toFixed(1)}</td>
                     </tr>
                   );
                 })}
