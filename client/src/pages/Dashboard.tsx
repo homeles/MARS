@@ -267,17 +267,19 @@ export const Dashboard: React.FC = () => {
     }
   }, []);
 
-  const SortHeader: React.FC<{ field: SortField; children: React.ReactNode; className?: string; title?: string }> = ({
+  const SortHeader: React.FC<{ field: SortField; children: React.ReactNode; className?: string; title?: string; numeric?: boolean }> = ({
     field,
     children,
     className = '',
     title,
+    numeric = false,
   }) => {
     const active = sortField === field;
     return (
-      <th className={className} aria-sort={active ? (sortDirection === 'ASC' ? 'ascending' : 'descending') : 'none'} title={title}>
+      <th className={`${className} ${numeric ? 'text-right' : ''}`} aria-sort={active ? (sortDirection === 'ASC' ? 'ascending' : 'descending') : 'none'} title={title}>
+        {/* Numeric columns put the sort arrow before the label, so the label ends flush with the numbers below it. */}
         <button type="button" onClick={() => handleSort(field)}
-          className={`group inline-flex items-center gap-1 uppercase tracking-wide ${active ? 'text-fg' : 'hover:text-fg'}`}>
+          className={`group inline-flex items-center gap-1 uppercase tracking-wide ${numeric ? 'flex-row-reverse' : ''} ${active ? 'text-fg' : 'hover:text-fg'}`}>
           {children}
           <span className={active ? 'text-accent' : 'opacity-0 group-hover:opacity-60'}>
             {active && sortDirection === 'ASC' ? <TriangleUpIcon size={14} /> : <TriangleDownIcon size={14} />}
@@ -452,8 +454,8 @@ export const Dashboard: React.FC = () => {
                 <SortHeader field="REPOSITORY_NAME">Repository</SortHeader>
                 <SortHeader field="STATE" className="hidden sm:table-cell">Status</SortHeader>
                 <SortHeader field="CREATED_AT">Started</SortHeader>
-                <SortHeader field="DURATION" className="hidden text-right md:table-cell" title={DURATION_HINT}>Duration*</SortHeader>
-                <SortHeader field="WARNINGS_COUNT" className="hidden text-right md:table-cell">Warnings</SortHeader>
+                <SortHeader field="DURATION" numeric className="hidden md:table-cell" title={DURATION_HINT}>Duration*</SortHeader>
+                <SortHeader field="WARNINGS_COUNT" numeric className="hidden md:table-cell">Warnings</SortHeader>
                 <th className="hidden lg:table-cell">Details</th>
               </tr>
             </thead>
