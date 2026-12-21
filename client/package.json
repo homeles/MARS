@@ -15,28 +15,28 @@
   "description": "",
   "dependencies": {
     "@apollo/client": "^3.14.1",
-    "@primer/octicons-react": "^19.43.0",
+    "@primer/octicons-react": "^19.44.0",
     "@tailwindcss/forms": "^0.5.11",
     "@types/lodash.debounce": "^4.0.9",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.7.0",
-    "axios": "^1.21.1",
-    "chart.js": "^4.6.2",
+    "axios": "^1.22.0",
+    "chart.js": "^4.6.3",
     "graphql": "^16.15.0",
-    "graphql-ws": "^6.4.3",
+    "graphql-ws": "^6.5.0",
     "lodash.debounce": "^4.0.8",
     "react": "^19.3.1",
     "react-chartjs-2": "^5.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.7",
+    "react-router-dom": "^7.18.8",
     "typescript": "^5.9.3",
     "vite": "^6.4.6"
   },
   "devDependencies": {
-    "@types/node": "^24.19.4",
-    "autoprefixer": "^10.7.0",
-    "postcss": "^8.5.33",
+    "@types/node": "^24.19.5",
+    "autoprefixer": "^10.7.1",
+    "postcss": "^8.5.35",
     "tailwindcss": "^3.4.19"
   }
 }
